@@ -1,0 +1,78 @@
+﻿<!doctype html>
+<html>
+<head>
+  <title>Birdhouse Camera</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <style>
+    body {
+      margin: 0;
+      background: #111;
+      color: white;
+      font-family: system-ui, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    .camera-wrap {
+      position: relative;
+      display: inline-block;
+      max-width: 100vw;
+      max-height: 100vh;
+    }
+
+    img {
+      display: block;
+      max-width: 100vw;
+      max-height: 100vh;
+    }
+
+    #clock {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      color: white;
+      background: rgba(0, 0, 0, 0.65);
+      padding: 6px 10px;
+      border-radius: 6px;
+      font: 20px monospace;
+      z-index: 2;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="camera-wrap">
+    <img id="feed">
+    <div id="clock"></div>
+  </div>
+
+  <script>
+    const feed = document.getElementById("feed");
+
+    // Uses the same hostname you used to open this page,
+    // but pulls the video stream from port 8080.
+    feed.src = `http://${location.hostname}:8080/stream`;
+
+    function updateClock() {
+      const now = new Date();
+
+      document.getElementById("clock").textContent =
+        now.toLocaleString("en-US", {
+          timeZone: "America/Los_Angeles",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit"
+        });
+    }
+
+    updateClock();
+    setInterval(updateClock, 1000);
+  </script>
+</body>
+</html>
