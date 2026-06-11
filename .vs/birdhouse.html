@@ -10,69 +10,392 @@
       background: #111;
       color: white;
       font-family: system-ui, sans-serif;
-      display: flex;
-      justify-content: center;
-      align-items: center;
       min-height: 100vh;
+    }
+
+    .page {
+      width: min(100vw, 1100px);
+      margin: 0 auto;
+      padding: 12px;
+      box-sizing: border-box;
     }
 
     .camera-wrap {
       position: relative;
-      display: inline-block;
-      max-width: 100vw;
-      max-height: 100vh;
+      width: 100%;
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
     }
 
     img {
       display: block;
-      max-width: 100vw;
-      max-height: 100vh;
+      width: 100%;
+      height: auto;
     }
 
-    #clock {
+    .overlay {
       position: absolute;
       top: 12px;
       left: 12px;
       color: white;
-      background: rgba(0, 0, 0, 0.65);
       padding: 6px 10px;
       border-radius: 6px;
-      font: 20px monospace;
+      font: 16px monospace;
+      font-weight: bold;
       z-index: 2;
+    }
+
+    .ok {
+      background: rgba(0, 100, 0, 0.75);
+    }
+
+    .stale {
+      background: rgba(180, 0, 0, 0.85);
+    }
+
+    .panel {
+      margin-top: 12px;
+      background: #1c1c1c;
+      border: 1px solid #333;
+      border-radius: 12px;
+      padding: 14px;
+      box-sizing: border-box;
+    }
+
+    .panel-title {
+      font-size: 18px;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+
+    .card {
+      background: #282828;
+      border: 1px solid #3a3a3a;
+      border-radius: 10px;
+      padding: 12px;
+      min-height: 74px;
+      box-sizing: border-box;
+    }
+
+    .label {
+      color: #aaa;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 6px;
+    }
+
+    .value {
+      font: 20px monospace;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .subvalue {
+      color: #bbb;
+      font-size: 13px;
+      margin-top: 5px;
+      line-height: 1.3;
+    }
+
+    .full {
+      border-color: rgba(0, 180, 0, 0.8);
+    }
+
+    .nominal {
+      border-color: rgba(0, 150, 0, 0.75);
+    }
+
+    .low {
+      border-color: rgba(220, 160, 0, 0.9);
+    }
+
+    .very_low {
+      border-color: rgba(240, 100, 0, 0.95);
+    }
+
+    .critical,
+    .stop,
+    .unknown {
+      border-color: rgba(220, 0, 0, 0.95);
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-top: 6px;
+    }
+
+    .pill-charging {
+      background: rgba(0, 120, 0, 0.9);
+      color: white;
+    }
+
+    .pill-discharging {
+      background: rgba(180, 120, 0, 0.9);
+      color: white;
+    }
+
+    .pill-idle {
+      background: rgba(90, 90, 90, 0.9);
+      color: white;
+    }
+
+    .pill-error {
+      background: rgba(180, 0, 0, 0.9);
+      color: white;
+    }
+
+    @media (max-width: 850px) {
+      .grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    @media (max-width: 520px) {
+      .page {
+        padding: 8px;
+      }
+
+      .grid {
+        grid-template-columns: 1fr;
+      }
+
+      .value {
+        font-size: 18px;
+      }
+
+      .overlay {
+        font-size: 14px;
+        top: 8px;
+        left: 8px;
+      }
     }
   </style>
 </head>
 
 <body>
-  <div class="camera-wrap">
-    <img id="feed">
-    <div id="clock"></div>
-  </div>
+  <main class="page">
+    <div class="camera-wrap">
+      <img id="feed" alt="Birdhouse camera feed">
+      <div id="status" class="overlay stale">CHECKING FEED...</div>
+    </div>
+
+    <section class="panel">
+      <div class="panel-title">Birdhouse Status</div>
+
+      <div class="grid">
+        <div class="card">
+          <div class="label">Local Time</div>
+          <div id="clock" class="value">--</div>
+          <div class="subvalue">America/Los_Angeles</div>
+        </div>
+
+        <div id="batteryCard" class="card unknown">
+          <div class="label">Battery</div>
+          <div id="batteryVoltage" class="value">-- V</div>
+          <div id="batteryLevel" class="subvalue">Waiting for telemetry...</div>
+        </div>
+
+        <div class="card">
+          <div class="label">Solar / Battery Flow</div>
+          <div id="chargeState" class="value">--</div>
+          <div id="chargeDetail" class="subvalue">--</div>
+          <span id="chargePill" class="pill pill-idle">UNKNOWN</span>
+        </div>
+
+        <div class="card">
+          <div class="label">Current / Power</div>
+          <div id="currentPower" class="value">-- mA</div>
+          <div id="powerWatts" class="subvalue">-- W</div>
+        </div>
+      </div>
+    </section>
+  </main>
 
   <script>
     const feed = document.getElementById("feed");
+    const statusBox = document.getElementById("status");
 
-    // Uses the same hostname you used to open this page,
-    // but pulls the video stream from port 8080.
-    feed.src = `http://${location.hostname}:8080/stream`;
+    const clockBox = document.getElementById("clock");
+
+    const batteryCard = document.getElementById("batteryCard");
+    const batteryVoltage = document.getElementById("batteryVoltage");
+    const batteryLevel = document.getElementById("batteryLevel");
+
+    const chargeState = document.getElementById("chargeState");
+    const chargeDetail = document.getElementById("chargeDetail");
+    const chargePill = document.getElementById("chargePill");
+
+    const currentPower = document.getElementById("currentPower");
+    const powerWatts = document.getElementById("powerWatts");
+
+    const streamUrl = `http://${location.hostname}:8080/stream`;
+    const snapshotUrl = `http://${location.hostname}:8080/snapshot`;
+
+    const STALE_AFTER_MS = 15000;
+    const CHECK_EVERY_MS = 5000;
+    const SNAPSHOT_TIMEOUT_MS = 4000;
+    const TELEMETRY_STALE_AFTER_MS = 20000;
+
+    let lastGoodFrameTime = 0;
+    let lastGoodTelemetryTime = 0;
+
+    feed.src = streamUrl;
 
     function updateClock() {
       const now = new Date();
 
-      document.getElementById("clock").textContent =
+      clockBox.textContent =
         now.toLocaleString("en-US", {
           timeZone: "America/Los_Angeles",
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
           hour: "2-digit",
           minute: "2-digit",
           second: "2-digit"
         });
     }
 
+    function setFeedStatus(text, isStale) {
+      statusBox.textContent = text;
+      statusBox.className = isStale ? "overlay stale" : "overlay ok";
+    }
+
+    function checkSnapshot() {
+      const img = new Image();
+      let finished = false;
+
+      const timeout = setTimeout(() => {
+        if (finished) return;
+        finished = true;
+        updateFeedStatus();
+      }, SNAPSHOT_TIMEOUT_MS);
+
+      img.onload = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timeout);
+        lastGoodFrameTime = Date.now();
+        updateFeedStatus();
+      };
+
+      img.onerror = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timeout);
+        updateFeedStatus();
+      };
+
+      img.src = `${snapshotUrl}?t=${Date.now()}`;
+    }
+
+    function updateFeedStatus() {
+      const now = Date.now();
+      const ageMs = now - lastGoodFrameTime;
+
+      if (lastGoodFrameTime === 0 || ageMs > STALE_AFTER_MS) {
+        setFeedStatus("STALE / OFFLINE", true);
+      } else {
+        const ageSec = Math.round(ageMs / 1000);
+        setFeedStatus(`LIVE · ${ageSec}s ago`, false);
+      }
+    }
+
+    function setTelemetryUnavailable(text) {
+      batteryCard.className = "card unknown";
+      batteryVoltage.textContent = "-- V";
+      batteryLevel.textContent = text;
+
+      chargeState.textContent = "--";
+      chargeDetail.textContent = "Telemetry unavailable";
+      chargePill.textContent = "UNKNOWN";
+      chargePill.className = "pill pill-error";
+
+      currentPower.textContent = "-- mA";
+      powerWatts.textContent = "-- W";
+    }
+
+    function updateBatteryTelemetry() {
+      fetch(`/telemetry.json?t=${Date.now()}`)
+        .then(response => {
+          if (!response.ok) {
+            throw new Error("Telemetry unavailable");
+          }
+          return response.json();
+        })
+        .then(data => {
+          if (data.error) {
+            setTelemetryUnavailable("Sensor error");
+            batteryCard.title = data.error;
+            return;
+          }
+
+          lastGoodTelemetryTime = Date.now();
+
+          const voltage = Number(data.voltage_v);
+          const current = Number(data.current_ma);
+          const power = Number(data.power_w);
+
+          const voltageLabel = data.voltage_status?.label || "UNKNOWN";
+          const voltageDetail = data.voltage_status?.detail || "";
+          const voltageLevel = data.voltage_status?.level || "unknown";
+
+          const chargeLabel = data.charge_status?.label || "UNKNOWN";
+          const chargeText = data.charge_status?.detail || "";
+
+          batteryCard.className = `card ${voltageLevel}`;
+          batteryVoltage.textContent = `${voltage.toFixed(2)} V`;
+          batteryLevel.textContent = `${voltageLabel} · ${voltageDetail}`;
+          batteryCard.title = voltageDetail;
+
+          chargeState.textContent = chargeLabel;
+          chargeDetail.textContent = chargeText;
+
+          if (chargeLabel === "CHARGING") {
+            chargePill.textContent = "SOLAR ON";
+            chargePill.className = "pill pill-charging";
+          } else if (chargeLabel === "DISCHARGING") {
+            chargePill.textContent = "SOLAR OFF / LOAD";
+            chargePill.className = "pill pill-discharging";
+          } else if (chargeLabel === "IDLE") {
+            chargePill.textContent = "IDLE";
+            chargePill.className = "pill pill-idle";
+          } else {
+            chargePill.textContent = "UNKNOWN";
+            chargePill.className = "pill pill-error";
+          }
+
+          currentPower.textContent = `${current.toFixed(0)} mA`;
+          powerWatts.textContent = `${power.toFixed(2)} W`;
+        })
+        .catch(error => {
+          const now = Date.now();
+          const ageMs = now - lastGoodTelemetryTime;
+
+          if (lastGoodTelemetryTime === 0 || ageMs > TELEMETRY_STALE_AFTER_MS) {
+            setTelemetryUnavailable("Telemetry stale/offline");
+          }
+        });
+    }
+
     updateClock();
     setInterval(updateClock, 1000);
+
+    checkSnapshot();
+    setInterval(checkSnapshot, CHECK_EVERY_MS);
+    setInterval(updateFeedStatus, 1000);
+
+    updateBatteryTelemetry();
+    setInterval(updateBatteryTelemetry, 5000);
   </script>
 </body>
 </html>
