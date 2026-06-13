@@ -6,7 +6,7 @@ import board
 import adafruit_ina260
 
 
-TELEMETRY_FILE = "/var/www/html/telemetry.json"
+TELEMETRY_FILE = "/var/www/html/data/telemetry.json"
 
 # Your sign convention:
 # negative current = charging battery from solar

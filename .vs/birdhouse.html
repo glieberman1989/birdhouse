@@ -21,11 +21,14 @@
     }
 
     .camera-wrap {
-      position: relative;
       width: 100%;
       background: #000;
       border-radius: 12px;
       overflow: hidden;
+      min-height: 220px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
 
     img {
@@ -34,24 +37,12 @@
       height: auto;
     }
 
-    .overlay {
-      position: absolute;
-      top: 12px;
-      left: 12px;
-      color: white;
-      padding: 6px 10px;
-      border-radius: 6px;
-      font: 16px monospace;
-      font-weight: bold;
-      z-index: 2;
-    }
-
-    .ok {
-      background: rgba(0, 100, 0, 0.75);
-    }
-
-    .stale {
-      background: rgba(180, 0, 0, 0.85);
+    .camera-off-message {
+      color: #aaa;
+      font-size: 18px;
+      padding: 40px 20px;
+      text-align: center;
+      display: none;
     }
 
     .panel {
@@ -71,7 +62,7 @@
 
     .grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(5, 1fr);
       gap: 10px;
     }
 
@@ -123,8 +114,13 @@
 
     .critical,
     .stop,
-    .unknown {
+    .unknown,
+    .off {
       border-color: rgba(220, 0, 0, 0.95);
+    }
+
+    .on {
+      border-color: rgba(0, 160, 0, 0.85);
     }
 
     .pill {
@@ -136,7 +132,8 @@
       margin-top: 6px;
     }
 
-    .pill-charging {
+    .pill-charging,
+    .pill-on {
       background: rgba(0, 120, 0, 0.9);
       color: white;
     }
@@ -151,12 +148,46 @@
       color: white;
     }
 
-    .pill-error {
+    .pill-error,
+    .pill-off {
       background: rgba(180, 0, 0, 0.9);
       color: white;
     }
 
-    @media (max-width: 850px) {
+    .button-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+
+    button {
+      background: #444;
+      color: white;
+      border: 1px solid #666;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 13px;
+    }
+
+    button:hover {
+      background: #555;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    @media (max-width: 1050px) {
+      .grid {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+
+    @media (max-width: 750px) {
       .grid {
         grid-template-columns: repeat(2, 1fr);
       }
@@ -174,12 +205,6 @@
       .value {
         font-size: 18px;
       }
-
-      .overlay {
-        font-size: 14px;
-        top: 8px;
-        left: 8px;
-      }
     }
   </style>
 </head>
@@ -188,13 +213,28 @@
   <main class="page">
     <div class="camera-wrap">
       <img id="feed" alt="Birdhouse camera feed">
-      <div id="status" class="overlay stale">CHECKING FEED...</div>
+      <div id="cameraOffMessage" class="camera-off-message">
+        Camera is powered off to save battery.
+      </div>
     </div>
 
     <section class="panel">
       <div class="panel-title">Birdhouse Status</div>
 
       <div class="grid">
+        <div id="cameraPowerCard" class="card unknown">
+          <div class="label">Camera Power</div>
+          <div id="cameraPowerState" class="value">--</div>
+          <div id="cameraPowerDetail" class="subvalue">Manual control</div>
+          <span id="cameraPowerPill" class="pill pill-idle">UNKNOWN</span>
+
+          <div class="button-row">
+            <button id="cameraOnButton" onclick="cameraOn()">On</button>
+            <button id="cameraOffButton" onclick="cameraOff()">Off</button>
+            <button id="cameraFiveButton" onclick="cameraOnForFive()">On 5 min</button>
+          </div>
+        </div>
+
         <div class="card">
           <div class="label">Local Time</div>
           <div id="clock" class="value">--</div>
@@ -225,7 +265,7 @@
 
   <script>
     const feed = document.getElementById("feed");
-    const statusBox = document.getElementById("status");
+    const cameraOffMessage = document.getElementById("cameraOffMessage");
 
     const clockBox = document.getElementById("clock");
 
@@ -240,18 +280,32 @@
     const currentPower = document.getElementById("currentPower");
     const powerWatts = document.getElementById("powerWatts");
 
-    const streamUrl = `http://${location.hostname}:8080/stream`;
-    const snapshotUrl = `http://${location.hostname}:8080/snapshot`;
+    const cameraPowerCard = document.getElementById("cameraPowerCard");
+    const cameraPowerState = document.getElementById("cameraPowerState");
+    const cameraPowerDetail = document.getElementById("cameraPowerDetail");
+    const cameraPowerPill = document.getElementById("cameraPowerPill");
 
-    const STALE_AFTER_MS = 15000;
-    const CHECK_EVERY_MS = 5000;
-    const SNAPSHOT_TIMEOUT_MS = 4000;
+    const cameraOnButton = document.getElementById("cameraOnButton");
+    const cameraOffButton = document.getElementById("cameraOffButton");
+    const cameraFiveButton = document.getElementById("cameraFiveButton");
+
+    const streamUrl = `http://${location.hostname}:8080/stream`;
     const TELEMETRY_STALE_AFTER_MS = 20000;
 
-    let lastGoodFrameTime = 0;
     let lastGoodTelemetryTime = 0;
+    let cameraAutoOffTimer = null;
 
-    feed.src = streamUrl;
+    function showFeed() {
+      cameraOffMessage.style.display = "none";
+      feed.style.display = "block";
+      feed.src = `${streamUrl}?t=${Date.now()}`;
+    }
+
+    function hideFeed() {
+      feed.src = "";
+      feed.style.display = "none";
+      cameraOffMessage.style.display = "block";
+    }
 
     function updateClock() {
       const now = new Date();
@@ -263,51 +317,6 @@
           minute: "2-digit",
           second: "2-digit"
         });
-    }
-
-    function setFeedStatus(text, isStale) {
-      statusBox.textContent = text;
-      statusBox.className = isStale ? "overlay stale" : "overlay ok";
-    }
-
-    function checkSnapshot() {
-      const img = new Image();
-      let finished = false;
-
-      const timeout = setTimeout(() => {
-        if (finished) return;
-        finished = true;
-        updateFeedStatus();
-      }, SNAPSHOT_TIMEOUT_MS);
-
-      img.onload = () => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timeout);
-        lastGoodFrameTime = Date.now();
-        updateFeedStatus();
-      };
-
-      img.onerror = () => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timeout);
-        updateFeedStatus();
-      };
-
-      img.src = `${snapshotUrl}?t=${Date.now()}`;
-    }
-
-    function updateFeedStatus() {
-      const now = Date.now();
-      const ageMs = now - lastGoodFrameTime;
-
-      if (lastGoodFrameTime === 0 || ageMs > STALE_AFTER_MS) {
-        setFeedStatus("STALE / OFFLINE", true);
-      } else {
-        const ageSec = Math.round(ageMs / 1000);
-        setFeedStatus(`LIVE · ${ageSec}s ago`, false);
-      }
     }
 
     function setTelemetryUnavailable(text) {
@@ -325,7 +334,7 @@
     }
 
     function updateBatteryTelemetry() {
-      fetch(`/telemetry.json?t=${Date.now()}`)
+      fetch(`/data/telemetry.json?t=${Date.now()}`)
         .then(response => {
           if (!response.ok) {
             throw new Error("Telemetry unavailable");
@@ -387,15 +396,131 @@
         });
     }
 
+    function setCameraButtonsDisabled(disabled) {
+      cameraOnButton.disabled = disabled;
+      cameraOffButton.disabled = disabled;
+      cameraFiveButton.disabled = disabled;
+    }
+
+    function setCameraPowerDisplay(state, detail) {
+      const normalizedState = (state || "unknown").toLowerCase();
+
+      cameraPowerState.textContent = normalizedState.toUpperCase();
+      cameraPowerDetail.textContent = detail || "Manual control";
+
+      if (normalizedState === "on") {
+        cameraPowerCard.className = "card on";
+        cameraPowerPill.textContent = "POWERED";
+        cameraPowerPill.className = "pill pill-on";
+        showFeed();
+      } else if (normalizedState === "off") {
+        cameraPowerCard.className = "card off";
+        cameraPowerPill.textContent = "OFF";
+        cameraPowerPill.className = "pill pill-off";
+        hideFeed();
+      } else {
+        cameraPowerCard.className = "card unknown";
+        cameraPowerPill.textContent = "UNKNOWN";
+        cameraPowerPill.className = "pill pill-error";
+      }
+    }
+
+    function updateCameraPowerStatus() {
+      fetch("/api/camera/status")
+        .then(response => response.json())
+        .then(data => {
+          const state = data.camera || "unknown";
+
+          if (state === "on") {
+            setCameraPowerDisplay("on", "Camera powered");
+          } else if (state === "off") {
+            setCameraPowerDisplay("off", "Camera disabled to save power");
+          } else {
+            setCameraPowerDisplay("unknown", "Unknown camera power state");
+          }
+        })
+        .catch(() => {
+          setCameraPowerDisplay("unknown", "Control API unavailable");
+        });
+    }
+
+    function cameraOn() {
+      setCameraButtonsDisabled(true);
+      setCameraPowerDisplay("unknown", "Turning camera on...");
+
+      fetch("/api/camera/on", { method: "POST" })
+        .then(response => response.json())
+        .then(data => {
+          if (!data.ok) {
+            setCameraPowerDisplay("unknown", "Camera ON command failed");
+            console.error(data);
+            return;
+          }
+
+          setCameraPowerDisplay("on", "Camera warming up...");
+          setTimeout(showFeed, 5000);
+          setTimeout(updateCameraPowerStatus, 1500);
+        })
+        .catch(error => {
+          setCameraPowerDisplay("unknown", "Camera ON request failed");
+          console.error(error);
+        })
+        .finally(() => {
+          setCameraButtonsDisabled(false);
+        });
+    }
+
+    function cameraOff() {
+      setCameraButtonsDisabled(true);
+      setCameraPowerDisplay("unknown", "Turning camera off...");
+
+      if (cameraAutoOffTimer) {
+        clearTimeout(cameraAutoOffTimer);
+        cameraAutoOffTimer = null;
+      }
+
+      fetch("/api/camera/off", { method: "POST" })
+        .then(response => response.json())
+        .then(data => {
+          if (!data.ok) {
+            setCameraPowerDisplay("unknown", "Camera OFF command failed");
+            console.error(data);
+            return;
+          }
+
+          setCameraPowerDisplay("off", "Camera disabled to save power");
+        })
+        .catch(error => {
+          setCameraPowerDisplay("unknown", "Camera OFF request failed");
+          console.error(error);
+        })
+        .finally(() => {
+          setCameraButtonsDisabled(false);
+        });
+    }
+
+    function cameraOnForFive() {
+      cameraOn();
+
+      if (cameraAutoOffTimer) {
+        clearTimeout(cameraAutoOffTimer);
+      }
+
+      cameraPowerDetail.textContent = "Camera on for 5 minutes";
+
+      cameraAutoOffTimer = setTimeout(() => {
+        cameraOff();
+      }, 5 * 60 * 1000);
+    }
+
     updateClock();
     setInterval(updateClock, 1000);
 
-    checkSnapshot();
-    setInterval(checkSnapshot, CHECK_EVERY_MS);
-    setInterval(updateFeedStatus, 1000);
-
     updateBatteryTelemetry();
     setInterval(updateBatteryTelemetry, 5000);
+
+    updateCameraPowerStatus();
+    setInterval(updateCameraPowerStatus, 10000);
   </script>
 </body>
 </html>
