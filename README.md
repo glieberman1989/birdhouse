@@ -1,28 +1,30 @@
-Solar-Powered Birdhouse Camera
+# Solar-Powered Birdhouse Camera
 
-A solar-powered birdhouse camera built around a Raspberry Pi Zero 2 W, USB infrared webcam, INA260 current/voltage monitor, Raspberry Pi-hosted status page, and Tailscale remote access.
+A solar-powered birdhouse camera built around a **Raspberry Pi Zero 2 W**, an IR-capable USB webcam, an **INA260** I2C current/voltage monitor, a solar charge manager, and a **Pololu #2814** high-side MOSFET power switch.
 
-The system is designed to remain reachable for telemetry and control while minimizing power use. The USB webcam and its integrated IR LEDs are switched through a Pololu MOSFET power switch and can be enabled manually from the web UI or temporarily enabled for five minutes.
+The Pi hosts a local status page, exposes a live camera stream when the camera is powered, records battery telemetry, and supports secure remote access through Tailscale. To preserve battery power, the USB webcam and its integrated IR LEDs are normally off and can be enabled from the web UI.
 
-Features
-Live USB webcam stream over Wi-Fi
-Day/night webcam with integrated IR illumination
-Raspberry Pi-hosted webpage for live viewing and system status
-Remote access over Tailscale without router port forwarding
-INA260 battery voltage, current, and power telemetry over I2C
-Battery health/status labels based on measured voltage
-Charging/discharging indication based on battery current direction
-GPIO-controlled webcam power using a Pololu #2814 MOSFET switch
-Camera power controls in the webpage:
-On
-Off
-On for 5 minutes
-Camera stream is stopped when the camera is off to save power
-Optional Pi power-saving configuration:
-Bluetooth disabled
-HDMI blanking
-Reduced CPU clock
-System Architecture
+## Features
+
+- Live USB webcam stream over Wi-Fi
+- IR-capable camera for low-light viewing
+- Pi-hosted web UI for video, telemetry, and camera control
+- Private remote access through Tailscale; no router port forwarding
+- INA260 battery voltage, charge/discharge current, and power monitoring
+- Battery voltage status labels and charge/discharge indication
+- GPIO-controlled camera power through a Pololu #2814 MOSFET switch
+- Web controls for:
+  - Camera on
+  - Camera off
+  - Camera on for 5 minutes
+- Camera stream service stopped while the camera is off
+- Optional Pi power-saving settings
+
+---
+
+## System Architecture
+
+```text
                          ┌──────────────────────┐
                          │     Solar Panel      │
                          └──────────┬───────────┘
@@ -61,70 +63,88 @@ System Architecture
                          │ USB IR Webcam         │
                          │ Camera + IR LEDs      │
                          └──────────────────────┘
-Hardware
-Core Hardware
-Component	Notes
-Raspberry Pi Zero 2 W	Main computer, web server, telemetry host, and camera controller
-MicroSD card	Raspberry Pi OS Lite recommended
-USB webcam with IR LEDs	Arducam-style UVC webcam with integrated IR illumination
-USB OTG adapter	Required for connecting a USB webcam to the Pi Zero 2 W
-Solar charge manager	Charges the battery from the solar panel and provides regulated output
-Single-cell Li-ion battery / 18650 pack	Battery source monitored by INA260
-Solar panel	Sized for expected daily energy use
-INA260 I2C current/voltage sensor	Measures battery voltage, charge/discharge current, and power
-Pololu #2814 MOSFET switch	GPIO-controlled high-side switch for webcam USB 5 V
-Wiring, terminals, enclosure, and strain relief	Use appropriately sized wire for battery and camera current
-Important Power Note
+```
 
-The USB webcam and integrated IR LEDs draw substantially more power than the Pi alone. In this project, continuous camera operation was not sustainable from the available solar panel and battery setup.
+## Design Intent
 
-The intended operating mode is:
+The webcam and its built-in IR LEDs consume much more power than the always-on Pi services. Continuous camera operation was not sustainable with the original solar/battery capacity.
 
-Pi, telemetry, webpage, and Tailscale: always on
-Webcam and IR LEDs: off by default
-Camera: turned on manually or for a short timed session
-Software Components
-Component	Purpose
-Raspberry Pi OS Lite	Base operating system
-ustreamer	Publishes the USB webcam MJPEG stream on port 8080
-Nginx	Hosts the webpage and proxies camera-control API requests
-Flask	Local API used by the webpage to turn camera power on/off
-Tailscale	Secure remote access without exposing the Pi to the public internet
-adafruit-circuitpython-ina260	Reads INA260 battery telemetry over I2C
-gpiozero	Controls GPIO17, which drives the Pololu MOSFET switch
-i2c-tools	Verifies I2C sensor visibility and addresses
-v4l-utils	Inspects webcam formats and video devices
-Repository Files
+Normal operation is therefore:
 
-Current expected repository contents:
+```text
+Pi + Tailscale + website + telemetry: always on
+USB webcam + integrated IR LEDs: off by default
+Camera: enabled manually or for a short timed viewing session
+```
 
+---
+
+## Hardware
+
+| Component | Purpose / notes |
+|---|---|
+| Raspberry Pi Zero 2 W | Main controller, web host, telemetry reader, camera controller |
+| MicroSD card | Raspberry Pi OS Lite recommended |
+| USB IR webcam | UVC-compatible USB camera with integrated IR LEDs |
+| USB OTG adapter | Connects webcam to Pi Zero 2 W USB data port |
+| Solar charge manager | Charges battery from panel and provides regulated output |
+| Single-cell Li-ion battery / 18650 pack | System energy storage |
+| Solar panel | Must be sized for target daily energy budget |
+| INA260 module | I2C voltage, current, and power measurement |
+| Pololu #2814 MOSFET switch | High-side switching of webcam USB 5 V |
+| Wiring, terminals, enclosure | Use appropriately sized wire for battery/load paths |
+
+> **Safety:** Do not route high-current battery/load wiring through breadboards. Use secure terminals, solder joints, and suitable wire gauge.
+
+---
+
+## Repository Layout
+
+Current project files:
+
+```text
 birdhouse/
 ├── README.md
 ├── birdhouse.html
 ├── write_battery_telemetry.py
 ├── ina260_test.py
 └── camera_control_server.py
+```
 
-Recommended additions:
+Recommended future additions:
 
+```text
 birdhouse/
 ├── systemd/
 │   ├── battery-telemetry.service
 │   ├── birdstreamer.service
 │   └── camera-control.service
 ├── nginx/
-│   └── birdhouse-nginx.conf
+│   └── default
 └── docs/
-    ├── wiring.md
-    └── screenshots/
+    └── wiring.md
+```
 
-The older camera_power.py helper is no longer needed. Camera GPIO control is now handled directly by the long-running camera_control_server.py process.
+> The older `camera_power.py` helper is no longer needed. `camera_control_server.py` is the persistent process that owns GPIO17 and keeps the MOSFET enabled between requests.
 
-Raspberry Pi Setup
-1. Install Base Packages
+---
+
+# Setup
+
+## 1. Base Raspberry Pi Setup
+
+Install Raspberry Pi OS Lite, enable SSH and Wi-Fi, and create/use a `pi` user. If your username differs, update `/home/pi/...` paths in the service files below.
+
+Update the OS:
+
+```bash
 sudo apt update
 sudo apt upgrade -y
+```
 
+Install packages:
+
+```bash
 sudo apt install -y \
   nginx \
   ustreamer \
@@ -132,124 +152,91 @@ sudo apt install -y \
   i2c-tools \
   python3-pip \
   python3-gpiozero
+```
 
-Install Python packages:
+Install Python dependencies:
 
+```bash
 python3 -m pip install --break-system-packages \
   adafruit-circuitpython-ina260 \
   flask
-Enable I2C
+```
 
-Enable I2C:
+---
 
+## 2. Enable I2C
+
+```bash
 sudo raspi-config
+```
 
 Navigate to:
 
+```text
 Interface Options → I2C → Enable
+```
 
 Reboot:
 
+```bash
 sudo reboot
+```
 
-After reboot, verify the INA260 is visible:
+Verify the INA260:
 
+```bash
 i2cdetect -y 1
+```
 
-The INA260 commonly appears at:
+The INA260 commonly appears at address `0x40`.
 
-0x40
-USB Webcam Setup
+---
 
-Connect the webcam through the Pi Zero 2 W USB/OTG data port.
+## 3. USB Webcam Setup
 
-Verify the webcam is recognized:
+Connect the webcam through the Pi Zero 2 W **USB data/OTG** port.
 
+Verify detection:
+
+```bash
 lsusb
 ls /dev/video*
+```
 
-Inspect supported video formats:
+Inspect supported modes:
 
+```bash
 v4l2-ctl --device=/dev/video0 --list-formats-ext
+```
 
-The webcam used in this project supports MJPEG, which is preferred because the webcam performs image compression instead of requiring the Pi to process raw video.
+MJPEG is preferred because compression happens in the webcam, minimizing Pi CPU load. A practical starting stream configuration is:
 
-Typical supported stream configuration:
-
+```text
 1280x720
 15 FPS
 MJPEG
-Webcam Stream Service
+```
 
-The webcam stream is served by ustreamer through a systemd service named:
+---
 
-birdstreamer.service
+# INA260 Battery Monitoring
 
-Example service file:
+## I2C Wiring
 
-[Unit]
-Description=Birdhouse USB Webcam Stream
-After=network-online.target
-Wants=network-online.target
+| INA260 pin | Raspberry Pi Zero 2 W |
+|---|---|
+| VCC | 3.3 V, physical pin 1 |
+| GND | Ground, physical pin 6 |
+| SDA | GPIO2 / SDA, physical pin 3 |
+| SCL | GPIO3 / SCL, physical pin 5 |
 
-[Service]
-ExecStart=/usr/bin/ustreamer \
-  --device /dev/video0 \
-  --format MJPEG \
-  --resolution 1280x720 \
-  --desired-fps 15 \
-  --host 0.0.0.0 \
-  --port 8080
-Restart=on-failure
-RestartSec=5
-User=pi
+Use **3.3 V** logic power so the I2C bus remains Pi-compatible.
 
-[Install]
-WantedBy=multi-user.target
+## Current Path Wiring
 
-Install it:
+Install the INA260 in series with the **battery positive** lead:
 
-sudo nano /etc/systemd/system/birdstreamer.service
-
-Paste the service file, then run:
-
-sudo systemctl daemon-reload
-sudo systemctl disable birdstreamer.service
-
-The service should remain disabled at boot because the camera is normally powered off. It is started automatically by the camera-control API only after the webcam receives power.
-
-Useful commands:
-
-sudo systemctl start birdstreamer.service
-sudo systemctl stop birdstreamer.service
-sudo systemctl status birdstreamer.service
-journalctl -u birdstreamer.service -f
-
-When camera power is on, the raw stream should be available at:
-
-http://birdhouse.local:8080/stream
-
-or:
-
-http://<PI_LAN_IP>:8080/stream
-
-or over Tailscale:
-
-http://birdhouse:8080/stream
-INA260 Wiring
-Raspberry Pi I2C Wiring
-INA260 Pin	Raspberry Pi Zero 2 W Pin
-VCC	3.3 V, physical pin 1
-GND	Ground, physical pin 6
-SDA	GPIO2 / SDA, physical pin 3
-SCL	GPIO3 / SCL, physical pin 5
-
-Use 3.3 V for INA260 logic power so the I2C bus remains compatible with the Pi GPIO voltage level.
-
-Battery Current Path
-
-The INA260 must be placed in series with the battery positive lead.
-
+```text
 Battery positive
     │
     ├──> INA260 VIN+
@@ -261,40 +248,53 @@ INA260 VIN-
 Battery negative
     │
     └──> Solar charge manager BAT-
+```
 
-The exact current sign depends on physical orientation. In this project, the wiring convention is:
+This project uses the convention:
 
+```text
 Negative current = battery charging
 Positive current = battery discharging
+```
 
-The telemetry code treats current more negative than approximately -20 mA as charging.
+If readings are reversed, either swap the current path orientation or invert the charge/discharge logic in `write_battery_telemetry.py`.
 
-INA260 Test
+## Test the INA260
 
-Run:
-
+```bash
 python3 ~/ina260_test.py
+```
 
-Expected output resembles:
+Example:
 
+```text
 Voltage: 4.010 V
 Current: -185.0 mA
 Power:   -0.742 W
-Battery Telemetry
+```
 
-write_battery_telemetry.py reads the INA260 and writes JSON for the webpage.
+---
 
-Expected telemetry path:
+## Battery Telemetry Writer
 
-/var/www/html/data/telemetry.json
+`write_battery_telemetry.py` writes JSON for the webpage.
 
-Create the writable data directory:
+Create a writable web data directory:
 
+```bash
 sudo mkdir -p /var/www/html/data
 sudo chown -R pi:pi /var/www/html/data
+```
 
-Example output:
+Expected JSON destination:
 
+```text
+/var/www/html/data/telemetry.json
+```
+
+Example JSON:
+
+```json
 {
   "timestamp": "2026-06-13T14:35:00+00:00",
   "voltage_v": 4.16,
@@ -311,22 +311,26 @@ Example output:
     "is_charging": true
   }
 }
-Battery Status Thresholds
+```
 
-These thresholds are intended for a single-cell Li-ion battery and are approximate. Voltage under load or during charging is not a precise state-of-charge measurement.
+### Battery Voltage Status Thresholds
 
-Battery Voltage	Status
->= 4.20 V	Full
->= 3.70 V	Nominal
->= 3.40 V	Getting low
->= 3.20 V	Very low
->= 3.00 V	Critical
-< 3.00 V	Stop / protect battery
-Battery Telemetry Service
+These are approximate thresholds for a **single-cell Li-ion battery**. They are not a precise state-of-charge measurement because voltage changes with load, temperature, and charging state.
 
-Create:
+| Battery voltage | Status |
+|---:|---|
+| `>= 4.20 V` | Full |
+| `>= 3.70 V` | Nominal |
+| `>= 3.40 V` | Getting low |
+| `>= 3.20 V` | Very low |
+| `>= 3.00 V` | Critical |
+| `< 3.00 V` | Stop / protect battery |
 
-sudo nano /etc/systemd/system/battery-telemetry.service
+### battery-telemetry.service
+
+Create `/etc/systemd/system/battery-telemetry.service`:
+
+```ini
 [Unit]
 Description=Birdhouse Battery Telemetry Writer
 After=network-online.target
@@ -342,28 +346,37 @@ User=pi
 
 [Install]
 WantedBy=multi-user.target
+```
 
-Enable and start:
+Enable it:
 
+```bash
 sudo systemctl daemon-reload
 sudo systemctl enable battery-telemetry.service
 sudo systemctl start battery-telemetry.service
+```
 
-Check status:
+Check status and output:
 
+```bash
 sudo systemctl status battery-telemetry.service
 journalctl -u battery-telemetry.service -f
-
-Verify the webpage data file:
-
 cat /var/www/html/data/telemetry.json
-Pololu #2814 MOSFET Switch Wiring
+```
 
-The Pololu #2814 is used as a high-side switch for webcam USB power.
+---
 
-Only the USB 5 V line is switched. USB ground and data lines remain connected.
+# Camera Power Switching
 
-Power Wiring
+## Pololu #2814 Wiring
+
+The Pololu #2814 is used as a **high-side switch** for the webcam USB 5 V rail.
+
+Only USB 5 V is switched. USB ground and data lines remain connected.
+
+### USB Power Path
+
+```text
 Pi / USB source 5 V
     │
     └──> Pololu VIN
@@ -383,59 +396,135 @@ Pi USB D+
 Pi USB D-
     │
     └──> Webcam USB D-
-GPIO Control Wiring
+```
+
+Do **not** route USB D+ or D- through the Pololu board.
+
+### GPIO Control
+
+```text
 Raspberry Pi GPIO17, physical pin 11
     │
     └──> Pololu ON
 
-Raspberry Pi ground
+Raspberry Pi GND
     │
     └──> Pololu GND
+```
 
-The Pi ground, Pololu ground, and webcam USB ground must share a common reference.
+The Pi ground, Pololu ground, and webcam USB ground must have a common reference.
 
-Important Notes
-Use the Pololu ON input for GPIO control.
-Do not switch USB D+ or D- through the MOSFET board.
-Do not use a low-side MOSFET switch for the webcam USB ground.
-Set the Pololu onboard switch position so the ON input controls the power state.
-GPIO17 high turns the webcam power on.
-GPIO17 low turns the webcam power off.
-Why Camera Power Must Be Controlled by a Long-Running Service
+### Important Notes
 
-A short-lived Python script can briefly set GPIO17 high, then release the GPIO when the script exits. This causes the Pololu switch to turn off after a second or two.
+- Use the Pololu **ON** pin for Raspberry Pi GPIO control.
+- Configure the Pololu's onboard switch for external ON-pin control.
+- GPIO17 high enables webcam power.
+- GPIO17 low disables webcam power.
+- Never connect 5 V to a Raspberry Pi GPIO.
+- Ensure Pololu VIN remains above its required operating voltage during webcam startup.
 
-The fix is for the always-running Flask control service to own GPIO17 continuously.
+---
 
-camera_control_server.py performs all camera power control directly and should remain running as a systemd service.
+# Camera Streaming
 
-Do not use the older camera_power.py helper.
+## birdstreamer.service
 
-Camera Control API
+The USB camera stream is served by `ustreamer` on TCP port `8080`.
 
-The Flask service runs locally on:
+Create `/etc/systemd/system/birdstreamer.service`:
 
-127.0.0.1:5000
+```ini
+[Unit]
+Description=Birdhouse USB Webcam Stream
+After=network-online.target
+Wants=network-online.target
 
-Nginx proxies browser requests from /api/ to Flask.
+[Service]
+ExecStart=/usr/bin/ustreamer \
+  --device /dev/video0 \
+  --format MJPEG \
+  --resolution 1280x720 \
+  --desired-fps 15 \
+  --host 0.0.0.0 \
+  --port 8080
+Restart=on-failure
+RestartSec=5
+User=pi
 
-Available endpoints:
+[Install]
+WantedBy=multi-user.target
+```
 
-Endpoint	Method	Description
-/api/camera/on	POST	Enables camera power, waits for USB enumeration, starts birdstreamer.service
-/api/camera/off	POST	Stops birdstreamer.service, then disables camera power
-/api/camera/status	GET	Returns camera power state
+Load it:
 
-Test locally on the Pi:
+```bash
+sudo systemctl daemon-reload
+```
 
+Keep it disabled at boot because the camera is normally off:
+
+```bash
+sudo systemctl disable birdstreamer.service
+```
+
+Useful commands:
+
+```bash
+sudo systemctl start birdstreamer.service
+sudo systemctl stop birdstreamer.service
+sudo systemctl status birdstreamer.service
+journalctl -u birdstreamer.service -f
+```
+
+When the camera is powered and `birdstreamer.service` is running, the raw stream is available at:
+
+```text
+http://birdhouse.local:8080/stream
+```
+
+or:
+
+```text
+http://<PI_LAN_IP>:8080/stream
+```
+
+> After USB power cycling, a webcam may occasionally return as a different `/dev/videoX` device. For a more robust configuration, use the stable path shown by `ls -l /dev/v4l/by-id/` in the `ExecStart` command.
+
+---
+
+# Camera Control API
+
+`camera_control_server.py` is a persistent Flask service that:
+
+1. Holds GPIO17 high or low for the Pololu.
+2. Enables camera power.
+3. Waits for USB camera enumeration.
+4. Restarts `birdstreamer.service`.
+5. Stops `birdstreamer.service` before disabling camera power.
+
+A long-running process is important. A one-shot Python script releases GPIO when it exits, which can cause the MOSFET to switch off after a second or two.
+
+## API Endpoints
+
+| Endpoint | Method | Action |
+|---|---|---|
+| `/api/camera/on` | `POST` | Enables camera power and restarts streaming |
+| `/api/camera/off` | `POST` | Stops streaming and removes camera power |
+| `/api/camera/status` | `GET` | Returns current camera power state |
+
+Test locally:
+
+```bash
 curl -X POST http://127.0.0.1/api/camera/on
 curl http://127.0.0.1/api/camera/status
 curl -X POST http://127.0.0.1/api/camera/off
-Camera Control Service
+```
 
-Create:
+## camera-control.service
 
-sudo nano /etc/systemd/system/camera-control.service
+Create `/etc/systemd/system/camera-control.service`:
+
+```ini
 [Unit]
 Description=Birdhouse Camera Control API
 After=network-online.target
@@ -452,296 +541,387 @@ User=pi
 
 [Install]
 WantedBy=multi-user.target
+```
 
-Enable and start:
+Enable it:
 
+```bash
 sudo systemctl daemon-reload
 sudo systemctl enable camera-control.service
 sudo systemctl start camera-control.service
+```
 
-Check logs:
+Check it:
 
+```bash
 sudo systemctl status camera-control.service
 journalctl -u camera-control.service -f
-Passwordless Stream-Service Control
+```
 
-The Flask process runs as user pi and needs permission to control birdstreamer.service.
+## Allow the API to Control birdstreamer.service
 
-Check the systemctl path:
+The Flask process runs as user `pi`, so it needs passwordless permission to control the streamer service.
 
+Find the systemctl path:
+
+```bash
 which systemctl
+```
 
-Then edit sudoers safely:
+Edit sudoers:
 
+```bash
 sudo visudo
+```
 
-For a typical Raspberry Pi OS installation:
+For a typical Raspberry Pi OS install:
 
+```text
 pi ALL=NOPASSWD: /usr/bin/systemctl restart birdstreamer.service, /usr/bin/systemctl stop birdstreamer.service
+```
 
-Use the path returned by which systemctl.
+Use the exact path returned by `which systemctl`.
 
-Nginx Setup
+---
+
+# Web UI and Nginx
+
+## Nginx Setup
 
 Install and enable Nginx:
 
+```bash
 sudo apt install -y nginx
 sudo systemctl enable nginx
 sudo systemctl start nginx
+```
 
-The webpage is hosted at:
+Copy the webpage to the Nginx root:
 
-/var/www/html/index.html
-
-Copy the repository webpage into the web root:
-
+```bash
 sudo cp ~/birdhouse/birdhouse.html /var/www/html/index.html
+```
 
-If your repository lives somewhere else, update the source path accordingly.
+Update the source path if your repository lives elsewhere.
 
-Nginx API Proxy
+## Proxy the Flask API
 
-Edit:
+Edit `/etc/nginx/sites-available/default`.
 
-sudo nano /etc/nginx/sites-available/default
+Inside its `server { ... }` block, add:
 
-Inside the server { ... } block, add:
-
+```nginx
 location /api/ {
     proxy_pass http://127.0.0.1:5000/;
     proxy_set_header Host $host;
 }
+```
 
-Test and reload:
+Validate and reload:
 
+```bash
 sudo nginx -t
 sudo systemctl restart nginx
+```
 
-The page should be available locally at:
+The page uses:
 
-http://birdhouse.local/
-
-or:
-
-http://<PI_LAN_IP>/
-Web UI Behavior
-
-birdhouse.html provides:
-
-Live camera stream when the camera is powered on
-“Camera is powered off to save battery” message when the camera is off
-Camera On button
-Camera Off button
-Camera On 5 min button
-Local Pacific time
-Battery voltage and voltage-status label
-Solar charging / idle / discharging state
-Battery current and power
-
-The webpage uses:
-
+```text
 /data/telemetry.json
 /api/camera/on
 /api/camera/off
 /api/camera/status
 http://<current-hostname>:8080/stream
+```
 
-Because the camera stream uses the current webpage hostname, the page works through both local networking and Tailscale.
+Using the page's current hostname allows the same `birdhouse.html` to work over LAN and Tailscale.
 
-Tailscale Remote Access
+## Local Web Access
 
-Tailscale provides private remote access without router port forwarding.
+```text
+http://birdhouse.local/
+http://birdhouse/
+http://<PI_LAN_IP>/
+```
+
+If you see a cached/old page, use a cache-busting URL:
+
+```text
+http://birdhouse/?v=1
+```
+
+---
+
+# Remote Access with Tailscale
 
 Install Tailscale:
 
+```bash
 curl -fsSL https://tailscale.com/install.sh | sh
 sudo tailscale up
+```
 
-Authorize the device in the Tailscale login flow.
+Authorize the Pi through the URL printed in the terminal.
 
 Check status:
 
+```bash
 tailscale status
 tailscale ip -4
+```
 
-From another device signed into the same Tailscale account:
+From another device logged into the same Tailscale account:
 
+```text
 http://birdhouse/
+```
 
 or:
 
+```text
 http://<TAILSCALE_IP>/
+```
 
-Do not expose the raw webcam stream or camera-control endpoints directly to the public internet.
+## Local Network Still Works
 
-Local Network Access
+Tailscale does not disable LAN access.
 
-Tailscale does not remove local access.
-
-Find local IP addresses:
-
+```bash
 hostname -I
+```
 
-Typical output includes:
+Typical output:
 
+```text
 192.168.x.x 100.x.x.x
+```
 
 Usually:
 
-192.168.x.x = local LAN address
-100.x.x.x = Tailscale address
+```text
+192.168.x.x = local LAN IP
+100.x.x.x = Tailscale IP
+```
 
-Local access examples:
+---
 
-http://birdhouse.local/
-http://birdhouse/
-http://192.168.x.x/
+# Optional Pi Power Savings
 
-Raw stream while camera power is on:
-
-http://birdhouse.local:8080/stream
-Optional Pi Power Saving
-
-The Pi remains online for Tailscale access, webpage hosting, battery telemetry, and remote camera control. It cannot achieve microcontroller-like sleep current, but several settings can reduce idle power.
+The Pi remains powered to provide telemetry, the website, Tailscale, and camera control. It cannot achieve microcontroller-like sleep current, but these settings can reduce idle consumption.
 
 Edit:
 
+```bash
 sudo nano /boot/firmware/config.txt
+```
 
 Add:
 
+```ini
 # Birdhouse power saving
 dtoverlay=disable-bt
 hdmi_blanking=2
 arm_freq=600
+```
 
 Reboot:
 
+```bash
 sudo reboot
+```
 
-Disable Bluetooth services:
+Disable Bluetooth service:
 
+```bash
 sudo systemctl disable --now bluetooth
+```
 
 Verify:
 
+```bash
 systemctl status bluetooth
 vcgencmd measure_clock arm
 vcgencmd get_throttled
+```
 
-Expected CPU clock with the configuration above:
+Expected CPU clock:
 
+```text
 frequency(48)=600000000
+```
 
-Expected healthy voltage/throttling state:
+Healthy voltage/throttling state:
 
+```text
 throttled=0x0
-Notes
-arm_freq=600 reduces CPU performance. Remove it if video control, Tailscale, or webpage responsiveness becomes unreliable.
-Disabling avahi-daemon can save some resources, but will likely remove birdhouse.local hostname discovery.
-Reducing telemetry updates from every 5 seconds to every 30–60 seconds slightly reduces background activity.
-The largest power savings come from keeping the USB webcam and IR LEDs off when not actively needed.
-Common Commands
-Check Services
+```
+
+## Notes
+
+- `arm_freq=600` reduces CPU performance. Remove it if the Pi becomes unreliable or sluggish.
+- Disabling Avahi can save a small amount of power but may disable `birdhouse.local`.
+- Increasing INA260 telemetry intervals from 5 seconds to 30–60 seconds reduces background activity slightly.
+- The largest savings come from leaving the USB camera and IR LEDs off except when needed.
+
+---
+
+# Common Commands
+
+## Services
+
+```bash
 sudo systemctl status nginx
 sudo systemctl status battery-telemetry.service
 sudo systemctl status camera-control.service
 sudo systemctl status birdstreamer.service
-View Logs
+```
+
+## Logs
+
+```bash
 journalctl -u battery-telemetry.service -f
 journalctl -u camera-control.service -f
 journalctl -u birdstreamer.service -f
-Check Camera Device
+```
+
+## Camera and Video Device
+
+```bash
 ls /dev/video*
 v4l2-ctl --device=/dev/video0 --list-formats-ext
-Check I2C Sensor
+ls -l /dev/v4l/by-id/
+```
+
+## Sensor and Power
+
+```bash
 i2cdetect -y 1
 python3 ~/ina260_test.py
-Check Battery Telemetry
 cat /var/www/html/data/telemetry.json
-Check Power/Undervoltage Status
 vcgencmd get_throttled
 vcgencmd measure_temp
-Check Listening Web/Stream Ports
+```
+
+## Listening Ports
+
+```bash
 sudo ss -tlnp | grep -E "80|8080|5000"
-Troubleshooting
-Webpage Shows an Older Version
+```
 
-The root URL serves:
+---
 
-/var/www/html/index.html
+# Troubleshooting
 
-If the updated page exists only as birdhouse.html, copy it:
+## Battery Telemetry Missing in the Page
 
-sudo cp /var/www/html/birdhouse.html /var/www/html/index.html
+Ensure both the script and the webpage use:
 
-Use a cache-busting URL while testing:
-
-http://birdhouse/?v=1
-
-Increase the version number whenever needed.
-
-Battery Telemetry Does Not Display
-
-Check that the script and webpage use the same path:
-
+```text
 /var/www/html/data/telemetry.json
+```
 
 Check:
 
+```bash
 ls -l /var/www/html/data/telemetry.json
 cat /var/www/html/data/telemetry.json
 sudo systemctl status battery-telemetry.service
+```
 
-Ensure the directory is writable by user pi:
+Ensure permissions:
 
+```bash
 sudo mkdir -p /var/www/html/data
 sudo chown -R pi:pi /var/www/html/data
-Camera Turns On Briefly Then Turns Off
+```
 
-This normally means GPIO control is being performed by a short-lived script that exits and releases the pin.
+## Page Shows an Old Layout
 
-Use the persistent camera-control.service / camera_control_server.py configuration. The long-running Flask process must own GPIO17 continuously.
+The root URL serves:
 
-Camera Stream Does Not Work
+```text
+/var/www/html/index.html
+```
+
+Copy the latest HTML file:
+
+```bash
+sudo cp /var/www/html/birdhouse.html /var/www/html/index.html
+```
+
+Then use a cache-busting URL:
+
+```text
+http://birdhouse/?v=2
+```
+
+## Camera Turns On Briefly, Then Turns Off
+
+This usually means GPIO control is happening in a short-lived process. Ensure `camera_control_server.py` is running under `camera-control.service` and owns GPIO17 continuously.
+
+```bash
+sudo systemctl status camera-control.service
+```
+
+## Camera Stream Does Not Work
 
 Check:
 
+```bash
 sudo systemctl status birdstreamer.service
 sudo ss -tlnp | grep 8080
 ls /dev/video*
+```
 
-The stream only works when:
+The stream requires:
 
-Camera power is on
-GPIO17 is high
-Pololu VIN has sufficient voltage
-The webcam is detected
-birdstreamer.service is running
-Port 8080 is listening
-Camera Does Not Reappear at /dev/video0
+```text
+Camera power enabled
+GPIO17 high
+Adequate voltage at Pololu VIN
+Webcam detected by Linux
+birdstreamer.service running
+Port 8080 listening
+```
 
-After USB power cycling, a webcam can occasionally reappear under a different /dev/videoX path.
+## Webcam Is Not `/dev/video0` After a Power Cycle
 
-Use a stable device path where possible:
+USB device numbering can change after cycling webcam power. Check:
 
+```bash
 ls -l /dev/v4l/by-id/
+```
 
-Then update birdstreamer.service to use the matching /dev/v4l/by-id/... device path rather than /dev/video0.
+Update `birdstreamer.service` to use the stable `/dev/v4l/by-id/...` camera path instead of `/dev/video0`.
 
-Webpage Displays Â· Instead of ·
+## `Â·` Appears in the Web Page
 
-Add UTF-8 encoding near the top of the <head> section:
+Ensure `birdhouse.html` includes this near the top of `<head>`:
 
+```html
 <meta charset="UTF-8">
+```
 
-For maximum compatibility, plain hyphens can also be used instead of special separator characters.
+---
 
-Security Notes
-Do not port-forward the Pi web server or raw camera stream directly to the public internet.
-Keep Tailscale enabled for remote access.
-Restrict physical access to the battery, wiring, and Pi enclosure.
-Use a weather-resistant enclosure and cable glands for outdoor operation.
-Use appropriately sized wire and secure terminals for battery and load paths.
-Do not run high-current battery/load wiring through breadboards.
-The Raspberry Pi GPIO pins are 3.3 V logic only.
+# Security Notes
+
+- Do not port-forward the Pi web server, camera stream, or API to the public internet.
+- Use Tailscale for remote access.
+- Secure the Pi and battery system in an appropriate weather-resistant enclosure.
+- Protect wiring from moisture, strain, and animal damage.
+- Raspberry Pi GPIO pins use 3.3 V logic only.
+
+---
+
+# Future Improvements
+
+- Add battery-voltage lockout to block camera activation at low battery voltage
+- Add automatic camera shutdown after a configurable interval server-side
+- Add day/night scheduling
+- Log telemetry to CSV, SQLite, InfluxDB, or Grafana
+- Add alerts for sustained low battery or failed charging
+- Replace integrated-IR webcam with a lower-power camera and independently switched IR illuminator
+- Add a low-power microcontroller to wake the Pi only when needed
+- Increase solar panel and/or battery capacity
+- Add still-image capture or motion-triggered capture instead of continuous streaming
