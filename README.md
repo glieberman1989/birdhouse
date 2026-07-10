@@ -94,8 +94,6 @@ Camera: enabled manually or for a short timed viewing session
 | Pololu #2814 MOSFET switch | High-side switching of webcam USB 5 V |
 | Wiring, terminals, enclosure | Use appropriately sized wire for battery/load paths |
 
-> **Safety:** Do not route high-current battery/load wiring through breadboards. Use secure terminals, solder joints, and suitable wire gauge.
-
 ---
 
 ## Repository Layout
@@ -110,22 +108,6 @@ birdhouse/
 ├── ina260_test.py
 └── camera_control_server.py
 ```
-
-Recommended future additions:
-
-```text
-birdhouse/
-├── systemd/
-│   ├── battery-telemetry.service
-│   ├── birdstreamer.service
-│   └── camera-control.service
-├── nginx/
-│   └── default
-└── docs/
-    └── wiring.md
-```
-
-> The older `camera_power.py` helper is no longer needed. `camera_control_server.py` is the persistent process that owns GPIO17 and keeps the MOSFET enabled between requests.
 
 ---
 
@@ -420,8 +402,6 @@ The Pi ground, Pololu ground, and webcam USB ground must have a common reference
 - Configure the Pololu's onboard switch for external ON-pin control.
 - GPIO17 high enables webcam power.
 - GPIO17 low disables webcam power.
-- Never connect 5 V to a Raspberry Pi GPIO.
-- Ensure Pololu VIN remains above its required operating voltage during webcam startup.
 
 ---
 
@@ -810,110 +790,6 @@ sudo ss -tlnp | grep -E "80|8080|5000"
 
 ---
 
-# Troubleshooting
-
-## Battery Telemetry Missing in the Page
-
-Ensure both the script and the webpage use:
-
-```text
-/var/www/html/data/telemetry.json
-```
-
-Check:
-
-```bash
-ls -l /var/www/html/data/telemetry.json
-cat /var/www/html/data/telemetry.json
-sudo systemctl status battery-telemetry.service
-```
-
-Ensure permissions:
-
-```bash
-sudo mkdir -p /var/www/html/data
-sudo chown -R pi:pi /var/www/html/data
-```
-
-## Page Shows an Old Layout
-
-The root URL serves:
-
-```text
-/var/www/html/index.html
-```
-
-Copy the latest HTML file:
-
-```bash
-sudo cp /var/www/html/birdhouse.html /var/www/html/index.html
-```
-
-Then use a cache-busting URL:
-
-```text
-http://birdhouse/?v=2
-```
-
-## Camera Turns On Briefly, Then Turns Off
-
-This usually means GPIO control is happening in a short-lived process. Ensure `camera_control_server.py` is running under `camera-control.service` and owns GPIO17 continuously.
-
-```bash
-sudo systemctl status camera-control.service
-```
-
-## Camera Stream Does Not Work
-
-Check:
-
-```bash
-sudo systemctl status birdstreamer.service
-sudo ss -tlnp | grep 8080
-ls /dev/video*
-```
-
-The stream requires:
-
-```text
-Camera power enabled
-GPIO17 high
-Adequate voltage at Pololu VIN
-Webcam detected by Linux
-birdstreamer.service running
-Port 8080 listening
-```
-
-## Webcam Is Not `/dev/video0` After a Power Cycle
-
-USB device numbering can change after cycling webcam power. Check:
-
-```bash
-ls -l /dev/v4l/by-id/
-```
-
-Update `birdstreamer.service` to use the stable `/dev/v4l/by-id/...` camera path instead of `/dev/video0`.
-
-## `Â·` Appears in the Web Page
-
-Ensure `birdhouse.html` includes this near the top of `<head>`:
-
-```html
-<meta charset="UTF-8">
-```
-
----
-
-# Security Notes
-
-- Do not port-forward the Pi web server, camera stream, or API to the public internet.
-- Use Tailscale for remote access.
-- Secure the Pi and battery system in an appropriate weather-resistant enclosure.
-- Protect wiring from moisture, strain, and animal damage.
-- Raspberry Pi GPIO pins use 3.3 V logic only.
-
----
-
 # Future Improvements
 
 - Add battery-voltage lockout to block camera activation at low battery voltage
@@ -923,5 +799,5 @@ Ensure `birdhouse.html` includes this near the top of `<head>`:
 - Add alerts for sustained low battery or failed charging
 - Replace integrated-IR webcam with a lower-power camera and independently switched IR illuminator
 - Add a low-power microcontroller to wake the Pi only when needed
-- Increase solar panel and/or battery capacity
+- Increase solar panel and/or battery capacity (done)
 - Add still-image capture or motion-triggered capture instead of continuous streaming
