@@ -293,7 +293,18 @@
     const TELEMETRY_STALE_AFTER_MS = 20000;
 
     let lastGoodTelemetryTime = 0;
-    let cameraAutoOffTimer = null;
+    const generatedClientId = globalThis.crypto?.randomUUID?.()
+      || `browser-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const cameraClientId = localStorage.getItem("birdhouseCameraClientId") || generatedClientId;
+    localStorage.setItem("birdhouseCameraClientId", cameraClientId);
+    let cameraIsOn = false;
+    let suppressAutomaticViewing = false;
+    let manualCommandActive = false;
+
+    function cameraFetch(url, options = {}) {
+      options.headers = { ...(options.headers || {}), "X-Birdhouse-Client": cameraClientId };
+      return fetch(url, options);
+    }
 
     function showFeed() {
       cameraOffMessage.style.display = "none";
@@ -409,11 +420,14 @@
       cameraPowerDetail.textContent = detail || "Manual control";
 
       if (normalizedState === "on") {
+        cameraIsOn = !suppressAutomaticViewing;
         cameraPowerCard.className = "card on";
         cameraPowerPill.textContent = "POWERED";
         cameraPowerPill.className = "pill pill-on";
         showFeed();
       } else if (normalizedState === "off") {
+        cameraIsOn = false;
+        manualCommandActive = false;
         cameraPowerCard.className = "card off";
         cameraPowerPill.textContent = "OFF";
         cameraPowerPill.className = "pill pill-off";
@@ -426,13 +440,16 @@
     }
 
     function updateCameraPowerStatus() {
-      fetch("/api/camera/status")
+      cameraFetch("/api/camera/status")
         .then(response => response.json())
         .then(data => {
           const state = data.camera || "unknown";
 
           if (state === "on") {
-            setCameraPowerDisplay("on", "Camera powered");
+            const detail = data.recording
+              ? `Recording motion event · ${data.queued_clips || 0} queued`
+              : (data.detail || "Camera powered");
+            setCameraPowerDisplay("on", detail);
           } else if (state === "off") {
             setCameraPowerDisplay("off", "Camera disabled to save power");
           } else {
@@ -445,10 +462,12 @@
     }
 
     function cameraOn() {
+      suppressAutomaticViewing = false;
+      manualCommandActive = true;
       setCameraButtonsDisabled(true);
       setCameraPowerDisplay("unknown", "Turning camera on...");
 
-      fetch("/api/camera/on", { method: "POST" })
+      cameraFetch("/api/camera/on", { method: "POST" })
         .then(response => response.json())
         .then(data => {
           if (!data.ok) {
@@ -471,15 +490,13 @@
     }
 
     function cameraOff() {
+      suppressAutomaticViewing = true;
+      cameraIsOn = false;
+      manualCommandActive = false;
       setCameraButtonsDisabled(true);
       setCameraPowerDisplay("unknown", "Turning camera off...");
 
-      if (cameraAutoOffTimer) {
-        clearTimeout(cameraAutoOffTimer);
-        cameraAutoOffTimer = null;
-      }
-
-      fetch("/api/camera/off", { method: "POST" })
+      cameraFetch("/api/camera/off", { method: "POST" })
         .then(response => response.json())
         .then(data => {
           if (!data.ok) {
@@ -488,7 +505,7 @@
             return;
           }
 
-          setCameraPowerDisplay("off", "Camera disabled to save power");
+          setCameraPowerDisplay(data.camera || "off", data.detail || "Manual camera use ended");
         })
         .catch(error => {
           setCameraPowerDisplay("unknown", "Camera OFF request failed");
@@ -500,17 +517,22 @@
     }
 
     function cameraOnForFive() {
-      cameraOn();
-
-      if (cameraAutoOffTimer) {
-        clearTimeout(cameraAutoOffTimer);
-      }
-
+      suppressAutomaticViewing = false;
+      manualCommandActive = true;
+      setCameraButtonsDisabled(true);
+      setCameraPowerDisplay("unknown", "Turning camera on for 5 minutes...");
       cameraPowerDetail.textContent = "Camera on for 5 minutes";
+      cameraFetch("/api/camera/on-for/300", { method: "POST" })
+        .then(response => response.json())
+        .then(data => setCameraPowerDisplay(data.camera, data.detail))
+        .catch(() => setCameraPowerDisplay("unknown", "Timed camera request failed"))
+        .finally(() => setCameraButtonsDisabled(false));
+    }
 
-      cameraAutoOffTimer = setTimeout(() => {
-        cameraOff();
-      }, 5 * 60 * 1000);
+    function cameraHeartbeat() {
+      if (cameraIsOn && !manualCommandActive && !suppressAutomaticViewing && document.visibilityState === "visible" && feed.style.display !== "none") {
+        cameraFetch("/api/camera/heartbeat", { method: "POST" }).catch(() => {});
+      }
     }
 
     updateClock();
@@ -521,6 +543,7 @@
 
     updateCameraPowerStatus();
     setInterval(updateCameraPowerStatus, 10000);
+    setInterval(cameraHeartbeat, 10000);
   </script>
 </body>
 </html>

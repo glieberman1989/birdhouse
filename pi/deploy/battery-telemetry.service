@@ -1,0 +1,15 @@
+[Unit]
+Description=Birdhouse Battery Telemetry Writer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/home/pi/birdhouse/pi/telemetry
+Environment=HOME=/home/pi
+ExecStart=/usr/bin/python3 /home/pi/birdhouse/pi/telemetry/write_battery_telemetry.py
+Restart=always
+RestartSec=5
+User=pi
+
+[Install]
+WantedBy=multi-user.target

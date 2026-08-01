@@ -1,0 +1,17 @@
+[Unit]
+Description=Birdhouse Camera, PIR, and Event Recording Manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/birdhouse/pi/app
+EnvironmentFile=-/etc/birdhouse.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/pi/birdhouse/pi/app/camera_control_server.py
+Restart=always
+RestartSec=5
+User=pi
+
+[Install]
+WantedBy=multi-user.target

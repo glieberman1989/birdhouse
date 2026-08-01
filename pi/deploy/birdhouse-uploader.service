@@ -1,0 +1,17 @@
+[Unit]
+Description=Birdhouse Event Clip Uploader
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/birdhouse/pi/app
+EnvironmentFile=-/etc/birdhouse.env
+ExecStart=/usr/bin/python3 /home/pi/birdhouse/pi/app/upload_event_clips.py
+Restart=on-failure
+RestartSec=60
+Nice=10
+User=pi
+
+[Install]
+WantedBy=multi-user.target

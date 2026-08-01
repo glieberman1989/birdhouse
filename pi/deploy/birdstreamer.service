@@ -1,0 +1,14 @@
+[Unit]
+Description=Birdhouse USB Webcam Stream
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=-/etc/birdhouse.env
+ExecStart=/usr/bin/ustreamer --device /dev/v4l/by-id/BIRDHOUSE_CAMERA --format MJPEG --resolution 1280x720 --desired-fps 15 --host 0.0.0.0 --port 8080
+Restart=on-failure
+RestartSec=5
+User=pi
+
+[Install]
+WantedBy=multi-user.target
