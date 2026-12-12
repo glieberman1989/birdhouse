@@ -316,6 +316,22 @@ These are approximate thresholds for a **single-cell Li-ion battery**. They are 
 | `>= 3.00 V` | Critical |
 | `< 3.00 V` | Stop / protect battery |
 
+### Camera battery cutoff
+
+Set `BIRDHOUSE_CAMERA_CUTOFF_V=3.40` in `/etc/birdhouse.env` to change the
+default cutoff of 3.40 V, then restart `camera-control.service`. Below the
+cutoff, the Pi ignores PIR triggers, ends manual sessions, finalizes any
+active clip and powers the camera down. It accepts new requests once the
+voltage reaches 0.10 V above the cutoff (3.50 V by default). Recovery alone
+does not restart the camera.
+
+The manager reads `/var/www/html/data/telemetry.json` before activation and
+during housekeeping. Missing, invalid or older than 20-second readings
+also pause camera use until fresh telemetry returns. The writer samples
+every five seconds. Camera status reports `battery_locked` and a reason in
+`detail`. Blocked activation and heartbeat requests return HTTP 423.
+The Off endpoint remains available.
+
 ### battery-telemetry.service
 
 The authoritative systemd unit is `pi/deploy/battery-telemetry.service`. Install
@@ -789,8 +805,8 @@ sudo systemctl status battery-telemetry.service
 
 ## AM312 PIR motion diagnostic
 
-The PIR diagnostic uses the same production settings as the camera manager:
-active-high AM312 output, BCM GPIO27, pull-down input, and 10 Hz sampling. Stop the
+The diagnostic samples the active-high AM312 on BCM GPIO27 with a pull-down
+at 10 Hz. It reports raw transitions without confirmation or cooldown. Stop the
 camera manager first so two processes do not claim the same GPIO:
 
 ```bash
@@ -836,7 +852,6 @@ to `sudo`.
 
 # Future Improvements
 
-- Add battery-voltage lockout to block camera activation at low battery voltage
 - Add day/night scheduling
 - Log telemetry to CSV, SQLite, InfluxDB, or Grafana
 - Add alerts for sustained low battery or failed charging
@@ -880,20 +895,32 @@ and real-world sensitivity testing are important. Aim across the bird's expected
 path rather than directly toward it where possible.
 
 At startup, the service ignores the PIR for ten seconds to let it settle. GPIO,
-settling time, clip tail, and maximum clip duration are configurable in
-`pi/deploy/birdhouse.env.example`.
+settling time and recording settings are configurable in `/etc/birdhouse.env`.
+Restart `camera-control.service` after editing. The defaults are
+
+```ini
+BIRDHOUSE_PIR_CONFIRM_SECONDS=0.5
+BIRDHOUSE_PIR_COOLDOWN_SECONDS=120
+BIRDHOUSE_MOTION_TAIL_SECONDS=10
+BIRDHOUSE_MAX_CLIP_SECONDS=60
+```
+
+Confirmation filters short glitches. A full pulse from outside the birdhouse
+can still trigger a recording. The dashboard shows the current PIR state and
+remaining cooldown. Manual controls bypass cooldown and respect battery lockout.
+The test-motion endpoint skips signal confirmation and returns HTTP 429 during cooldown.
 
 The standalone test procedure is documented under
 [Hardware Diagnostic Scripts](#hardware-diagnostic-scripts).
 
 ## Recording lifecycle
 
-1. A rising PIR signal calls the shared camera manager.
+1. A signal held high for 0.5 seconds triggers once until it goes low again.
 2. If needed, GPIO17 powers the USB camera and the manager waits for enumeration.
 3. `birdstreamer.service` starts and remains the only process opening the webcam.
 4. `ffmpeg` copies the localhost MJPEG feed into a Matroska event clip.
-5. Every later PIR event extends the 20-second inactivity deadline.
-6. A clip is capped at five minutes; continuing motion begins another event.
+5. Each confirmed event resets the 10-second inactivity deadline.
+6. At 60 seconds or inactivity, the clip ends and a 120-second cooldown begins. Motion during cooldown is discarded.
 7. The finalized `.mkv` and `.json` sidecar are atomically placed in `queued/`.
 8. Camera power is removed unless a manual/viewing lease still needs it.
 

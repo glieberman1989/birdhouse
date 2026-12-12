@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import signal
 import socket
@@ -159,11 +160,23 @@ class CameraManager:
         recorder: EventRecorder,
         state_file: Path,
         warmup_seconds: float = 4,
-        motion_tail_seconds: float = 20,
-        max_clip_seconds: float = 300,
+        motion_tail_seconds: float = 10,
+        max_clip_seconds: float = 60,
         heartbeat_ttl_seconds: float = 30,
         clock=time.monotonic,
+        telemetry_file: Path = Path("/var/www/html/data/telemetry.json"),
+        cutoff_v: float = 3.40,
+        cooldown_seconds: float = 120,
     ):
+        if not math.isfinite(cutoff_v) or cutoff_v <= 0:
+            raise ValueError("Camera cutoff must be a positive voltage")
+        if not math.isfinite(cooldown_seconds) or cooldown_seconds < 0:
+            raise ValueError("Cooldown must be finite and nonnegative")
+        self.cooldown_seconds = cooldown_seconds
+        self.cooldown_until = 0.0
+        self.cutoff_v = cutoff_v
+        self.telemetry_file = telemetry_file
+        self.low_battery = False
         self.power = power
         self.streamer = streamer
         self.recorder = recorder
@@ -182,6 +195,7 @@ class CameraManager:
         self.last_motion_at = None
         self.last_error = None
         self.running = True
+        self.battery_block = self._battery_reason()
         self._write_state()
         self.housekeeper = threading.Thread(target=self._housekeeping, daemon=True)
         self.housekeeper.start()
@@ -189,14 +203,52 @@ class CameraManager:
     def _write_state(self) -> None:
         atomic_json(self.state_file, self.status())
 
-    def _ensure_on(self) -> None:
+    def _battery_reason(self) -> str | None:
+        try:
+            sample = json.loads(self.telemetry_file.read_text())
+            voltage = sample["voltage_v"]
+            age = time.time() - datetime.fromisoformat(sample["timestamp"]).timestamp()
+            if ("error" in sample or not 0 <= age <= 20
+                    or type(voltage) not in (int, float) or not math.isfinite(voltage)):
+                raise ValueError("Invalid battery sample")
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            return "Camera paused until fresh battery data is available"
+
+        # Leave a margin for voltage rebound when the camera switches off.
+        resume_v = round(self.cutoff_v + 0.10, 6)
+        self.low_battery = voltage < (resume_v if self.low_battery else self.cutoff_v)
+        if self.low_battery:
+            return f"Low battery ({voltage:.2f} V). Camera available at {resume_v:.2f} V"
+        return None
+
+    def _battery_ready(self) -> bool:
+        previous = self.battery_block
+        self.battery_block = self._battery_reason()
+        if self.battery_block:
+            self.manual_leases.clear()
+            self.motion_deadline = self.recording_started = None
+            try:
+                if self.recorder.active:
+                    self._finish_motion()
+            finally:
+                if self.state != "off":
+                    self._power_off()
+        if previous != self.battery_block:
+            self._write_state()
+        return self.battery_block is None
+
+    def _ensure_on(self) -> bool:
+        if not self._battery_ready():
+            return False
         if self.state in {"on", "recording"}:
-            return
+            return True
         self.state = "starting"
         self.detail = "Camera power enabled; waiting for USB camera"
         self.power.on()
         self._write_state()
         time.sleep(self.warmup_seconds)
+        if not self._battery_ready():
+            return False
         try:
             self.streamer.start()
         except Exception as exc:
@@ -208,18 +260,25 @@ class CameraManager:
         self.state = "on"
         self.detail = "Camera powered and stream service running"
         self._write_state()
+        return self._battery_ready()
 
-    def acquire_manual(self, client_id: str, duration: float | None = None) -> None:
+    def acquire_manual(self, client_id: str, duration: float | None = None) -> bool:
         with self.lock:
+            if not self._ensure_on():
+                return False
             self.manual_leases[client_id] = None if duration is None else self.clock() + duration
-            self._ensure_on()
+            self._write_state()
+            return True
 
-    def heartbeat(self, client_id: str) -> None:
+    def heartbeat(self, client_id: str) -> bool:
         with self.lock:
+            if not self._ensure_on():
+                return False
             # Do not turn an explicit indefinite lease into an expiring heartbeat lease.
             if self.manual_leases.get(client_id, "missing") is not None:
                 self.manual_leases[client_id] = self.clock() + self.heartbeat_ttl_seconds
-            self._ensure_on()
+            self._write_state()
+            return True
 
     def release_manual(self, client_id: str | None = None) -> None:
         with self.lock:
@@ -229,12 +288,22 @@ class CameraManager:
                 self.manual_leases.clear()
             self._maybe_power_off()
 
-    def motion(self) -> None:
+    def _finish_motion(self) -> None:
+        self.recorder.stop()
+        self.cooldown_until = self.clock() + self.cooldown_seconds
+        self.motion_deadline = self.recording_started = None
+        self.state = "on"
+        self.detail = "Motion clip queued locally"
+
+    def motion(self) -> bool:
         with self.lock:
+            if self.clock() < self.cooldown_until:
+                return False
+            if not self._ensure_on():
+                return False
             now = self.clock()
             self.last_motion_at = datetime.now(timezone.utc).isoformat()
             self.motion_deadline = now + self.motion_tail_seconds
-            self._ensure_on()
             if self.recorder.active:
                 self.recorder.note_motion()
             else:
@@ -243,22 +312,29 @@ class CameraManager:
             self.state = "recording"
             self.detail = "Recording motion event"
             self._write_state()
+            return True
 
     def _maybe_power_off(self) -> None:
         if self.manual_leases or self.recorder.active or self.state == "off":
             return
+        self._power_off()
+
+    def _power_off(self) -> None:
         self.state = "stopping"
         self.detail = "Stopping stream and camera power"
-        self._write_state()
-        self.streamer.stop()
-        time.sleep(1)
-        self.power.off()
-        self.state = "off"
-        self.detail = "Camera disabled to save power"
-        self._write_state()
+        try:
+            self.streamer.stop()
+            time.sleep(1)
+        finally:
+            self.power.off()
+            self.state = "off"
+            self.detail = "Camera disabled to save power"
+            self._write_state()
 
     def _housekeeping_once(self) -> None:
         with self.lock:
+            if not self._battery_ready():
+                return
             now = self.clock()
             self.manual_leases = {
                 owner: expiry for owner, expiry in self.manual_leases.items()
@@ -270,17 +346,11 @@ class CameraManager:
                 and now - self.recording_started >= self.max_clip_seconds
             )
             if self.recorder.active and (clip_expired or clip_maxed):
-                self.recorder.stop()
-                if clip_maxed and not clip_expired:
-                    self.recorder.start()
-                    self.recording_started = now
-                    self.state = "recording"
-                    self.detail = "Maximum clip queued; continuing motion recording"
-                else:
-                    self.motion_deadline = None
-                    self.recording_started = None
-                    self.state = "on"
-                    self.detail = "Motion clip queued locally"
+                self._finish_motion()
+                self._write_state()
+            elif self.cooldown_until and now >= self.cooldown_until:
+                self.cooldown_until = 0.0
+                self._write_state()
             self._maybe_power_off()
 
     def _housekeeping(self) -> None:
@@ -293,17 +363,34 @@ class CameraManager:
 
     def status(self) -> dict:
         now = self.clock()
+        cooldown = max(0, math.ceil(self.cooldown_until - now))
+        if self.battery_block:
+            pir_state = "battery_lockout"
+        elif self.recorder.active:
+            pir_state = "recording"
+        elif cooldown:
+            pir_state = "cooldown"
+        else:
+            pir_state = "armed"
         queue_dir = self.recorder.queue_dir
         return {
             "ok": self.state != "error",
             "camera": "off" if self.state == "off" else "on",
             "mode": self.state,
-            "detail": self.detail,
+            "pir_state": pir_state,
+            "cooldown_remaining_seconds": cooldown,
+            "cooldown_seconds": self.cooldown_seconds,
+            "motion_tail_seconds": self.motion_tail_seconds,
+            "max_clip_seconds": self.max_clip_seconds,
+            "battery_locked": self.battery_block is not None,
+            "detail": self.battery_block or self.detail,
             "manual_active": bool(self.manual_leases),
             "manual_owners": len(self.manual_leases),
             "recording": self.recorder.active,
             "event_id": self.recorder.event_id,
-            "motion_remaining_seconds": max(0, round(self.motion_deadline - now)) if self.motion_deadline else 0,
+            "motion_remaining_seconds": max(0, math.ceil(
+                min(self.motion_deadline, self.recording_started + self.max_clip_seconds) - now
+            )) if self.recording_started is not None and self.motion_deadline is not None else 0,
             "last_motion_at": self.last_motion_at,
             "queued_clips": len(list(queue_dir.glob("*.mkv"))) if queue_dir.exists() else 0,
             "last_error": self.last_error,

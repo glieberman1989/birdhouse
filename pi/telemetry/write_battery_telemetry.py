@@ -1,4 +1,5 @@
 import json
+import os
 import time
 from datetime import datetime, timezone
 
@@ -103,7 +104,8 @@ while True:
             "error": str(e)
         }
 
-    with open(TELEMETRY_FILE, "w") as f:
+    with open(TELEMETRY_FILE + ".tmp", "w") as f:
         json.dump(data, f)
+    os.replace(TELEMETRY_FILE + ".tmp", TELEMETRY_FILE)
 
     time.sleep(5)

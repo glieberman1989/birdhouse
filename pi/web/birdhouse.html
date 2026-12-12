@@ -236,6 +236,13 @@
         </div>
 
         <div class="card">
+          <div class="label">Motion sensor</div>
+          <span id="pirState" class="pill pill-idle">UNKNOWN</span>
+          <div id="pirDetail" class="subvalue">Waiting for camera status…</div>
+          <div class="subvalue">Videos queued for upload <strong id="queuedClips">—</strong></div>
+        </div>
+
+        <div class="card">
           <div class="label">Local Time</div>
           <div id="clock" class="value">--</div>
           <div class="subvalue">America/Los_Angeles</div>
@@ -301,12 +308,56 @@
     let suppressAutomaticViewing = false;
     let manualCommandActive = false;
 
+    const pirState = document.getElementById("pirState");
+    const pirDetail = document.getElementById("pirDetail");
+    let countdown = null;
+
+    const queuedClips = document.getElementById("queuedClips");
+
+    function displayMotion(data) {
+      queuedClips.textContent = Number.isInteger(data.queued_clips)
+        ? data.queued_clips.toLocaleString()
+        : "—";
+      clearInterval(countdown);
+      const states = {
+        armed: ["ARMED", "on", "Waiting for motion"],
+        recording: ["RECORDING", "error", "Recording a motion clip"],
+        battery_lockout: ["BATTERY LOCKOUT", "error", data.detail],
+        cooldown: ["COOLDOWN", "discharging", "Waiting to rearm"]
+      };
+      const [label, style, detail] = states[data.pir_state] ||
+        ["UNKNOWN", "idle", "Motion status unavailable"];
+      pirState.textContent = label;
+      pirState.className = "pill pill-" + style;
+      pirDetail.textContent = detail;
+      if (data.pir_state === "cooldown") {
+        const end = Date.now() + data.cooldown_remaining_seconds * 1000;
+        function tick() {
+          const seconds = Math.ceil((end - Date.now()) / 1000);
+          pirDetail.textContent = seconds > 0 ? "Rearming in " + seconds + " s" : "Checking status…";
+          if (seconds <= 0) {
+            clearInterval(countdown);
+            updateCameraPowerStatus();
+          }
+        }
+        countdown = setInterval(tick, 1000);
+        tick();
+      }
+    }
+
     function cameraFetch(url, options = {}) {
       options.headers = { ...(options.headers || {}), "X-Birdhouse-Client": cameraClientId };
-      return fetch(url, options);
+      return fetch(url, options).then(response => response.json()).then(data => {
+        displayMotion(data);
+        batteryLocked = Boolean(data.battery_locked);
+        refreshCameraButtons();
+        if (batteryLocked) setCameraPowerDisplay("off", data.detail);
+        return data;
+      });
     }
 
     function showFeed() {
+      if (batteryLocked) return;
       cameraOffMessage.style.display = "none";
       feed.style.display = "block";
       feed.src = `${streamUrl}?t=${Date.now()}`;
@@ -407,7 +458,16 @@
         });
     }
 
+    let batteryLocked = true;
+    let commandPending = false;
+
     function setCameraButtonsDisabled(disabled) {
+      commandPending = disabled;
+      refreshCameraButtons();
+    }
+
+    function refreshCameraButtons() {
+      const disabled = commandPending || batteryLocked;
       cameraOnButton.disabled = disabled;
       cameraOffButton.disabled = disabled;
       cameraFiveButton.disabled = disabled;
@@ -441,15 +501,12 @@
 
     function updateCameraPowerStatus() {
       cameraFetch("/api/camera/status")
-        .then(response => response.json())
         .then(data => {
+          if (batteryLocked) return;
           const state = data.camera || "unknown";
 
           if (state === "on") {
-            const detail = data.recording
-              ? `Recording motion event · ${data.queued_clips || 0} queued`
-              : (data.detail || "Camera powered");
-            setCameraPowerDisplay("on", detail);
+            setCameraPowerDisplay("on", data.detail || "Camera powered");
           } else if (state === "off") {
             setCameraPowerDisplay("off", "Camera disabled to save power");
           } else {
@@ -457,6 +514,7 @@
           }
         })
         .catch(() => {
+          displayMotion({});
           setCameraPowerDisplay("unknown", "Control API unavailable");
         });
     }
@@ -468,8 +526,8 @@
       setCameraPowerDisplay("unknown", "Turning camera on...");
 
       cameraFetch("/api/camera/on", { method: "POST" })
-        .then(response => response.json())
         .then(data => {
+          if (batteryLocked) return;
           if (!data.ok) {
             setCameraPowerDisplay("unknown", "Camera ON command failed");
             console.error(data);
@@ -497,8 +555,8 @@
       setCameraPowerDisplay("unknown", "Turning camera off...");
 
       cameraFetch("/api/camera/off", { method: "POST" })
-        .then(response => response.json())
         .then(data => {
+          if (batteryLocked) return;
           if (!data.ok) {
             setCameraPowerDisplay("unknown", "Camera OFF command failed");
             console.error(data);
@@ -523,7 +581,6 @@
       setCameraPowerDisplay("unknown", "Turning camera on for 5 minutes...");
       cameraPowerDetail.textContent = "Camera on for 5 minutes";
       cameraFetch("/api/camera/on-for/300", { method: "POST" })
-        .then(response => response.json())
         .then(data => setCameraPowerDisplay(data.camera, data.detail))
         .catch(() => setCameraPowerDisplay("unknown", "Timed camera request failed"))
         .finally(() => setCameraButtonsDisabled(false));
@@ -541,6 +598,7 @@
     updateBatteryTelemetry();
     setInterval(updateBatteryTelemetry, 5000);
 
+    refreshCameraButtons();
     updateCameraPowerStatus();
     setInterval(updateCameraPowerStatus, 10000);
     setInterval(cameraHeartbeat, 10000);
