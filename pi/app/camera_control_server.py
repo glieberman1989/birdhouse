@@ -80,15 +80,13 @@ def camera_on_for(seconds):
 
 @app.post("/camera/heartbeat")
 def camera_heartbeat():
-    try:
-        return activation_response(manager.heartbeat(client_id()))
-    except Exception as exc:
-        return jsonify({**manager.status(), "ok": False, "detail": str(exc)}), 500
+    # Older dashboards still send heartbeats. They must never change power.
+    return jsonify(manager.status())
 
 
 @app.post("/camera/off")
 def camera_off():
-    manager.release_manual(client_id())
+    manager.turn_off()
     return jsonify(manager.status())
 
 

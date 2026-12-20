@@ -85,7 +85,6 @@ class CameraManagerTests(unittest.TestCase):
         self.assertFalse(self.manager.motion())
         self.assertFalse(self.manager.acquire_manual("browser"))
         self.assertFalse(self.manager.acquire_manual("timer", 300))
-        self.assertFalse(self.manager.heartbeat("browser"))
         self.assertTrue(self.manager.status()["battery_locked"])
         self.assertFalse(self.manager.manual_leases)
         self.assertFalse(self.power.value)
@@ -146,8 +145,28 @@ class CameraManagerTests(unittest.TestCase):
         self.manager._housekeeping_once()
         self.assertFalse(self.recorder.active)
         self.assertTrue(self.power.value)
-        self.manager.release_manual("browser")
+        self.manager.turn_off()
         self.assertFalse(self.power.value)
+
+    def test_off_stops_motion_and_all_viewers(self):
+        self.manager.acquire_manual("first")
+        self.manager.acquire_manual("second", 300)
+        self.manager.motion()
+        self.manager.turn_off()
+        self.assertFalse(self.manager.manual_leases)
+        self.assertFalse(self.recorder.active)
+        self.assertFalse(self.power.value)
+        self.assertEqual(self.manager.status()["pir_state"], "cooldown")
+        self.assertFalse(self.manager.motion())
+
+    def test_passive_viewers_do_not_extend_motion(self):
+        self.manager.motion()
+        for _ in range(3):
+            self.now += 10
+            self.manager.status()
+            self.manager._housekeeping_once()
+        self.assertFalse(self.power.value)
+        self.assertFalse(self.manager.manual_leases)
 
     def test_timed_manual_lease_expires_server_side(self):
         self.manager.acquire_manual("browser", duration=5)

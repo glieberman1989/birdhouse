@@ -329,7 +329,7 @@ The manager reads `/var/www/html/data/telemetry.json` before activation and
 during housekeeping. Missing, invalid or older than 20-second readings
 also pause camera use until fresh telemetry returns. The writer samples
 every five seconds. Camera status reports `battery_locked` and a reason in
-`detail`. Blocked activation and heartbeat requests return HTTP 423.
+`detail`. Blocked activation requests return HTTP 423.
 The Off endpoint remains available.
 
 ### battery-telemetry.service
@@ -462,12 +462,12 @@ when manual viewing or event recording needs the camera.
 `camera_control_server.py` is a persistent Flask service that:
 
 1. Holds GPIO17 high or low for the Pololu.
-2. Owns manual, timed, active-viewing, and motion-recording leases.
+2. Owns manual sessions, timed sessions, and motion recording.
 3. Monitors the AM312 PIR on GPIO27.
 4. Powers the camera and waits for USB enumeration.
 5. Starts and stops `birdstreamer.service`.
 6. Records motion clips from the shared MJPEG stream.
-7. Removes camera power only after every active lease has ended.
+7. Removes camera power after manual sessions and recording have ended.
 
 A long-running process is important. A one-shot Python script releases GPIO when it exits, which can cause the MOSFET to switch off after a second or two.
 
@@ -477,8 +477,8 @@ A long-running process is important. A one-shot Python script releases GPIO when
 |---|---|---|
 | `/api/camera/on` | `POST` | Enables camera power and restarts streaming |
 | `/api/camera/on-for/<seconds>` | `POST` | Acquires a server-side timed manual lease |
-| `/api/camera/heartbeat` | `POST` | Renews an active-viewing lease |
-| `/api/camera/off` | `POST` | Releases this browser's manual lease |
+| `/api/camera/heartbeat` | `POST` | Returns status for older dashboards without affecting power |
+| `/api/camera/off` | `POST` | Ends all manual sessions, finalizes any current clip and powers down |
 | `/api/camera/status` | `GET` | Returns power, mode, owners, recording, and queue status |
 
 The localhost-only `/camera/test-motion` diagnostic simulates a PIR trigger. The
@@ -575,6 +575,8 @@ Validate and reload:
 sudo nginx -t
 sudo systemctl restart nginx
 ```
+
+The page uses the camera status endpoint without heartbeats. Leaving the dashboard open does not extend camera power. The Events link opens the NAS dashboard over Tailscale.
 
 The page uses:
 
@@ -866,13 +868,14 @@ to `sudo`.
 
 The motion-recording implementation keeps the existing webpage and `ustreamer`
 feed. `camera-control.service` is the single owner of camera power and coordinates
-three kinds of camera use:
+two kinds of camera use:
 
-- explicit manual use (`On` or `On 5 min`),
-- a short browser heartbeat while someone is actively viewing, and
+- explicit manual use (`On` or `On 5 min`), and
 - automatic PIR-triggered event recording.
 
-The camera is powered down only after all current uses have ended. The event
+Viewing the dashboard never keeps the camera on. Explicit On lasts until
+Off or battery lockout. Off applies across browsers and ends any active
+recording, starting its normal cooldown. The event
 recorder reads the existing localhost MJPEG stream, so it does not open
 `/dev/video*` or compete with the webpage for the webcam.
 
@@ -922,7 +925,7 @@ The standalone test procedure is documented under
 5. Each confirmed event resets the 10-second inactivity deadline.
 6. At 60 seconds or inactivity, the clip ends and a 120-second cooldown begins. Motion during cooldown is discarded.
 7. The finalized `.mkv` and `.json` sidecar are atomically placed in `queued/`.
-8. Camera power is removed unless a manual/viewing lease still needs it.
+8. Camera power is removed unless a manual session still needs it.
 
 Because the camera starts cold, the first several seconds after a trigger cannot
 be captured. Mounting the PIR where it sees an approaching bird provides useful
@@ -968,7 +971,7 @@ curl -X POST http://127.0.0.1:5000/camera/test-motion
 
 That diagnostic route is intentionally excluded from the supplied nginx proxy.
 
-## Local queue and future homelab upload
+## Local queue and homelab upload
 
 Completed events are stored under:
 
@@ -978,26 +981,31 @@ Completed events are stored under:
 └── queued/      # finalized .mkv clips and .json metadata
 ```
 
-The uploader is safe to install before the homelab endpoint exists. With
-`BIRDHOUSE_UPLOAD_URL` blank it exits without modifying the queue. Once the server
-is ready, set these values in `/etc/birdhouse.env` and start the service:
+The uploader is safe to install before the homelab endpoint exists. If
+`BIRDHOUSE_UPLOAD_URL` is blank, it checks `~/.config/birdhouse/uploader.json`
+for `url` and `token` under the service account. Keep the file private (0600).
+Without either configuration it exits without modifying the queue. For a fresh install, set these values in `/etc/birdhouse.env` and start the service:
 
 ```text
-BIRDHOUSE_UPLOAD_URL=https://homelab.example/api/birdhouse/events
+BIRDHOUSE_UPLOAD_URL=http://<NAS_TAILSCALE_IP>:8000/api/birdhouse/events
 BIRDHOUSE_UPLOAD_TOKEN=replace-with-a-secret
 ```
 
 ```bash
-sudo systemctl restart birdhouse-uploader.service
+sudo systemctl enable --now birdhouse-uploader.service
 ```
 
-The future receiver contract is a multipart `POST` containing `metadata` (JSON)
+The receiver contract is a multipart `POST` containing `metadata` (JSON)
 and `clip` (Matroska video). The uploader supplies the event ID as an
-`Idempotency-Key` header and an optional bearer token. It deletes local files only
-after a successful 2xx response. Failures remain queued and retry later.
+`Idempotency-Key` header and an optional bearer token. It deletes both local files only
+after the receiver returns JSON with `ok: true`, a matching `event_id`, a matching SHA-256 digest, and either HTTP 201 with `duplicate: false` or HTTP 200 with `duplicate: true`.
+Redirects, invalid acknowledgements and errors leave both files queued for retry.
 
-The current queue intentionally has no automatic deletion policy. Monitor free
-space until a retention limit appropriate for the installed SD card is chosen.
+For a nonempty clip with an empty sidecar, a timestamp and ID are recovered
+from a standard recorder filename for the request only. The original pair is removed after confirmation. Empty clips stay queued. Use `--one EVENT_ID` for a single upload when the regular uploader is stopped. A spool lock prevents concurrent uploaders.
+
+The service runs as `pi`, and the settings file belongs to that account. There is no age-based deletion of unconfirmed uploads. Monitor SD space and back up the NAS separately. The upload acknowledgement confirms storage before
+thumbnail processing or analysis.
 
 The matching deployable receiver lives in the repository's `homelab/` directory.
 See `../homelab/README.md` for Docker Compose installation, authentication, storage,

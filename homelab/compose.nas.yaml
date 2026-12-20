@@ -1,0 +1,76 @@
+# Merge with compose.yaml for a fresh deployment. Requires Compose 2.24.4+.
+x-media: &media
+  type: bind
+  source: ${BIRDHOUSE_MEDIA_PATH:-/mnt/apps/birdhouse/media-staging}
+  target: /data
+  bind:
+    create_host_path: false
+
+x-thumbnails: &thumbnails
+  type: bind
+  source: /mnt/apps/birdhouse/thumbnails
+  target: /data/thumbnails
+  bind:
+    create_host_path: false
+
+services:
+  db:
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes: !override
+      - type: bind
+        source: /mnt/apps/birdhouse/postgres
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+
+  api:
+    environment:
+      BIRDHOUSE_PLAYBACK_CACHE: /cache/playback
+    ports: !override
+      - "${BIRDHOUSE_BIND_IP:-127.0.0.1}:${BIRDHOUSE_PORT:-8000}:8000"
+    volumes: !override
+      - *media
+      - <<: *thumbnails
+        read_only: true
+
+      - type: bind
+        source: /mnt/apps/birdhouse/cache/birdhouse-analysis/v1
+        target: /reports
+        read_only: true
+        bind:
+          create_host_path: false
+
+      - type: bind
+        source: /mnt/apps/birdhouse/cache
+        target: /cache
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/apps/birdhouse/cache/birdhouse-analysis
+        target: /cache/birdhouse-analysis
+        read_only: true
+        bind:
+          create_host_path: false
+
+  worker:
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      TMPDIR: /cache
+    volumes: !override
+      - <<: *media
+        read_only: true
+      - *thumbnails
+      - type: bind
+        source: /mnt/apps/birdhouse/cache
+        target: /cache
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/apps/birdhouse/models
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false

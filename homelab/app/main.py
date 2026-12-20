@@ -1,16 +1,14 @@
 import hmac
-import html
 from contextlib import asynccontextmanager
-from datetime import datetime
-from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from .config import DASHBOARD_PASSWORD, DASHBOARD_USER, DEVICE_ID, DEVICE_TOKEN, STORAGE_ROOT
+from . import dashboard as events_page, feedback, playback
 from .database import SessionLocal, create_tables
 from .models import Event
 from .storage import event_destination, parse_metadata, parse_timestamp, store_upload
@@ -78,7 +76,7 @@ async def ingest_event(
     if existing:
         if not (STORAGE_ROOT / existing.clip_path).is_file():
             raise HTTPException(503, "event exists but its clip is unavailable")
-        return JSONResponse({"ok": True, "event_id": event_id, "duplicate": True}, status_code=200)
+        return JSONResponse({"ok": True, "event_id": event_id, "duplicate": True, "sha256": existing.sha256}, status_code=200)
 
     captured_at = parse_timestamp(source.get("started_at"))
     destination = event_destination(event_id, captured_at)
@@ -101,7 +99,14 @@ async def ingest_event(
         db.rollback()
         destination.unlink(missing_ok=True)
         raise
-    return JSONResponse({"ok": True, "event_id": event_id, "duplicate": False}, status_code=201)
+    return JSONResponse({"ok": True, "event_id": event_id, "duplicate": False, "sha256": checksum}, status_code=201)
+
+
+@app.get("/api/receipts", dependencies=[Depends(authenticate_dashboard)])
+def receipts(db: Session = Depends(session)):
+    rows = db.execute(select(Event.event_id, Event.sha256, Event.file_size, Event.status))
+    return {key: {"sha256": digest, "size": size, "status": state}
+            for key, digest, size, state in rows}
 
 
 @app.get("/api/events", dependencies=[Depends(authenticate_dashboard)])
@@ -140,26 +145,50 @@ def event_clip(event_id: str, db: Session = Depends(session)):
 @app.get("/events/{event_id}/thumbnail", dependencies=[Depends(authenticate_dashboard)])
 def event_thumbnail(event_id: str, db: Session = Depends(session)):
     event = event_or_404(event_id, db)
+    preview = events_page.REPORTS / (event.event_id + ".jpg")
+    if events_page.verdict(event) != "pending" and preview.is_file():
+        return FileResponse(preview, media_type="image/jpeg")
     if not event.thumbnail_path:
         raise HTTPException(404, "thumbnail not available")
     return FileResponse(STORAGE_ROOT / event.thumbnail_path, media_type="image/jpeg")
 
 
 @app.get("/", response_class=HTMLResponse, dependencies=[Depends(authenticate_dashboard)])
-def dashboard(request: Request, db: Session = Depends(session)):
-    events = db.scalars(select(Event).order_by(Event.received_at.desc()).limit(100)).all()
-    queued = db.scalar(select(func.count()).select_from(Event).where(Event.status == "queued"))
-    cards = "".join(
-        f'''<article><a href="/events/{e.event_id}/clip">
-        {f'<img src="/events/{e.event_id}/thumbnail" alt="Event thumbnail">' if e.thumbnail_path else '<div class="placeholder">Processing…</div>'}
-        </a><h2>{html.escape(e.top_species or 'Unidentified event')}</h2>
-        <p>{e.captured_at or e.received_at} · {e.status} · {e.motion_count or 0} triggers</p></article>'''
-        for e in events
-    ) or "<p>No birdhouse events have arrived yet.</p>"
-    return HTMLResponse(f'''<!doctype html><html><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width"><title>Birdhouse Events</title>
-    <style>body{{font:16px system-ui;margin:auto;max-width:1100px;padding:24px;background:#111;color:#eee}}
-    header{{display:flex;justify-content:space-between;align-items:center}}main{{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:18px}}
-    article{{background:#222;border-radius:10px;overflow:hidden;padding-bottom:12px}}img,.placeholder{{width:100%;aspect-ratio:16/9;object-fit:cover;background:#333;display:grid;place-items:center}}
-    h2,p{{margin:10px 14px}}a{{color:#9ed0ff}}</style></head><body>
-    <header><h1>Birdhouse Events</h1><p>{queued} queued for processing</p></header><main>{cards}</main></body></html>''')
+def dashboard(view: str = "highlights", page: int = 1, db: Session = Depends(session)):
+    events = db.scalars(select(Event).order_by(
+        func.coalesce(Event.captured_at, Event.received_at).desc(), Event.id.desc()))
+    return HTMLResponse(events_page.render(events, view, page, feedback.labels(db)),
+                        headers={"Cache-Control": "private, no-store"})
+
+@app.api_route("/events/{event_id}/play.mp4", methods=["GET", "HEAD"],
+               dependencies=[Depends(authenticate_dashboard)])
+def playback_video(event_id: str, db: Session = Depends(session)):
+    event = event_or_404(event_id, db)
+    source, digest = STORAGE_ROOT / event.clip_path, event.sha256
+    db.close()
+    path = playback.browser_copy(source, digest)
+    return FileResponse(path, media_type="video/mp4",
+                        headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/events/{event_id}/feedback", dependencies=[Depends(authenticate_dashboard)])
+def get_feedback(event_id: str, db: Session = Depends(session)):
+    event_or_404(event_id, db)
+    review = db.get(feedback.Review, event_id)
+    return review.public() if review else None
+
+
+@app.put("/events/{event_id}/feedback", dependencies=[Depends(authenticate_dashboard)])
+def put_feedback(event_id: str, decision: feedback.Decision, request: Request,
+                 db: Session = Depends(session)):
+    # Same-origin JS only. Cross-origin forms cannot send this custom header.
+    if request.headers.get("X-Birdhouse-Review") != "1":
+        raise HTTPException(403, "Review header missing")
+    event = event_or_404(event_id, db)
+    return feedback.save(db, event_id, decision, events_page.report(event))
+
+
+@app.get("/api/feedback", dependencies=[Depends(authenticate_dashboard)])
+def export_feedback(db: Session = Depends(session)):
+    rows = db.scalars(select(feedback.Review).order_by(feedback.Review.updated_at.desc()))
+    return [{**row.public(), "prediction": row.prediction} for row in rows]

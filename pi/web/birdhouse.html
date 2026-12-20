@@ -54,7 +54,26 @@
       box-sizing: border-box;
     }
 
+    .events-link {
+      color: #a4d9ff;
+      border: 1px solid #46667d;
+      border-radius: 8px;
+      padding: 9px 13px;
+      font-size: 14px;
+      text-decoration: none;
+    }
+
+    .events-link:hover, .events-link:focus-visible {
+      background: #20384a;
+      text-decoration: underline;
+    }
+
     .panel-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
       font-size: 18px;
       font-weight: 700;
       margin-bottom: 12px;
@@ -219,7 +238,11 @@
     </div>
 
     <section class="panel">
-      <div class="panel-title">Birdhouse Status</div>
+      <div class="panel-title">
+        Birdhouse Status
+        <a class="events-link" href="http://truenas-scale:8000/" target="_blank"
+           rel="noopener noreferrer" title="Open recorded events via Tailscale in a new tab">Events ↗</a>
+      </div>
 
       <div class="grid">
         <div id="cameraPowerCard" class="card unknown">
@@ -304,9 +327,6 @@
       || `browser-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const cameraClientId = localStorage.getItem("birdhouseCameraClientId") || generatedClientId;
     localStorage.setItem("birdhouseCameraClientId", cameraClientId);
-    let cameraIsOn = false;
-    let suppressAutomaticViewing = false;
-    let manualCommandActive = false;
 
     const pirState = document.getElementById("pirState");
     const pirDetail = document.getElementById("pirDetail");
@@ -480,14 +500,11 @@
       cameraPowerDetail.textContent = detail || "Manual control";
 
       if (normalizedState === "on") {
-        cameraIsOn = !suppressAutomaticViewing;
         cameraPowerCard.className = "card on";
         cameraPowerPill.textContent = "POWERED";
         cameraPowerPill.className = "pill pill-on";
         showFeed();
       } else if (normalizedState === "off") {
-        cameraIsOn = false;
-        manualCommandActive = false;
         cameraPowerCard.className = "card off";
         cameraPowerPill.textContent = "OFF";
         cameraPowerPill.className = "pill pill-off";
@@ -520,8 +537,6 @@
     }
 
     function cameraOn() {
-      suppressAutomaticViewing = false;
-      manualCommandActive = true;
       setCameraButtonsDisabled(true);
       setCameraPowerDisplay("unknown", "Turning camera on...");
 
@@ -535,7 +550,6 @@
           }
 
           setCameraPowerDisplay("on", "Camera warming up...");
-          setTimeout(showFeed, 5000);
           setTimeout(updateCameraPowerStatus, 1500);
         })
         .catch(error => {
@@ -548,9 +562,6 @@
     }
 
     function cameraOff() {
-      suppressAutomaticViewing = true;
-      cameraIsOn = false;
-      manualCommandActive = false;
       setCameraButtonsDisabled(true);
       setCameraPowerDisplay("unknown", "Turning camera off...");
 
@@ -575,8 +586,6 @@
     }
 
     function cameraOnForFive() {
-      suppressAutomaticViewing = false;
-      manualCommandActive = true;
       setCameraButtonsDisabled(true);
       setCameraPowerDisplay("unknown", "Turning camera on for 5 minutes...");
       cameraPowerDetail.textContent = "Camera on for 5 minutes";
@@ -584,12 +593,6 @@
         .then(data => setCameraPowerDisplay(data.camera, data.detail))
         .catch(() => setCameraPowerDisplay("unknown", "Timed camera request failed"))
         .finally(() => setCameraButtonsDisabled(false));
-    }
-
-    function cameraHeartbeat() {
-      if (cameraIsOn && !manualCommandActive && !suppressAutomaticViewing && document.visibilityState === "visible" && feed.style.display !== "none") {
-        cameraFetch("/api/camera/heartbeat", { method: "POST" }).catch(() => {});
-      }
     }
 
     updateClock();
@@ -601,7 +604,6 @@
     refreshCameraButtons();
     updateCameraPowerStatus();
     setInterval(updateCameraPowerStatus, 10000);
-    setInterval(cameraHeartbeat, 10000);
   </script>
 </body>
 </html>

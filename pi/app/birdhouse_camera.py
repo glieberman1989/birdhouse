@@ -162,7 +162,6 @@ class CameraManager:
         warmup_seconds: float = 4,
         motion_tail_seconds: float = 10,
         max_clip_seconds: float = 60,
-        heartbeat_ttl_seconds: float = 30,
         clock=time.monotonic,
         telemetry_file: Path = Path("/var/www/html/data/telemetry.json"),
         cutoff_v: float = 3.40,
@@ -184,7 +183,6 @@ class CameraManager:
         self.warmup_seconds = warmup_seconds
         self.motion_tail_seconds = motion_tail_seconds
         self.max_clip_seconds = max_clip_seconds
-        self.heartbeat_ttl_seconds = heartbeat_ttl_seconds
         self.clock = clock
         self.lock = threading.RLock()
         self.manual_leases: dict[str, float | None] = {}
@@ -270,23 +268,16 @@ class CameraManager:
             self._write_state()
             return True
 
-    def heartbeat(self, client_id: str) -> bool:
+    def turn_off(self) -> None:
+        """An explicit Off applies to every viewer and any active PIR clip."""
         with self.lock:
-            if not self._ensure_on():
-                return False
-            # Do not turn an explicit indefinite lease into an expiring heartbeat lease.
-            if self.manual_leases.get(client_id, "missing") is not None:
-                self.manual_leases[client_id] = self.clock() + self.heartbeat_ttl_seconds
-            self._write_state()
-            return True
-
-    def release_manual(self, client_id: str | None = None) -> None:
-        with self.lock:
-            if client_id:
-                self.manual_leases.pop(client_id, None)
-            else:
-                self.manual_leases.clear()
-            self._maybe_power_off()
+            self.manual_leases.clear()
+            try:
+                if self.recorder.active:
+                    self._finish_motion()
+            finally:
+                if self.state != "off":
+                    self._power_off()
 
     def _finish_motion(self) -> None:
         self.recorder.stop()

@@ -8,7 +8,6 @@ from pathlib import Path
 
 from sqlalchemy import select, update
 
-from .classifier import classify
 from .config import NOTIFICATION_WEBHOOK, STORAGE_ROOT
 from .database import SessionLocal, create_tables
 from .models import Event
@@ -51,8 +50,8 @@ def make_thumbnail(clip: Path, event_id: str) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(".jpg.tmp")
     result = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", "1",
-         "-i", str(clip), "-frames:v", "1", "-q:v", "3", "-f", "image2", str(temporary)],
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", "0",
+         "-i", str(clip), "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2", str(temporary)],
         capture_output=True, text=True, check=False,
     )
     if result.returncode or not temporary.exists():
@@ -88,13 +87,14 @@ def process_event(event_id: int) -> None:
                 raise RuntimeError("stored clip is missing")
             duration = probe_duration(clip)
             thumbnail = make_thumbnail(clip, event.event_id)
-            prediction = classify(clip, STORAGE_ROOT / thumbnail)
             event.duration_seconds = duration
             event.thumbnail_path = str(thumbnail)
-            event.bird_detected = prediction["bird_detected"]
-            event.top_species = prediction["top_species"]
-            event.top_confidence = prediction["top_confidence"]
-            event.model_name = prediction["model_name"]
+            # AI screening is performed by the independent analysis service.
+            # These legacy database columns remain null for migration safety.
+            event.bird_detected = None
+            event.top_species = None
+            event.top_confidence = None
+            event.model_name = None
             event.status = "completed"
             event.processed_at = datetime.now(timezone.utc)
             db.commit()

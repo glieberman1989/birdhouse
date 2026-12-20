@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Birdhouse Events</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101715;color:#edf2e9;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1160px;margin:auto;padding:34px 22px}a{color:inherit;text-decoration:none}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{margin:24px 0 18px}h1{font-size:clamp(30px,6vw,46px);font-weight:630;letter-spacing:-.04em;margin:0}
+p{margin:6px 0;color:#b8c6bf;font-size:14px}.link{color:#afe4ca;font-size:14px}.link:hover{text-decoration:underline}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0 18px}nav a,footer a{font-size:14px;border:1px solid #3c4b45;padding:9px 14px;border-radius:10px}
+nav a:hover,footer a:hover,article:hover{border-color:#92d3b4}nav [aria-current]{background:#caeed2;color:#13231c}
+nav b{margin-left:6px;font-variant-numeric:tabular-nums}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:18px;margin-top:20px}
+article,.empty{background:#19231f;border:1px solid #30423a;border-radius:16px;overflow:hidden}
+article a{display:block}.image{position:relative;aspect-ratio:16/9;background:#202d27;display:grid;place-items:center;color:#a7b6ae}
+img{display:block;width:100%;height:100%;position:absolute;object-fit:cover}
+.tag{position:absolute;bottom:12px;left:12px;padding:4px 10px;background:#15221de8;border-radius:7px;font-weight:600;font-size:13px;color:#edf2e9}
+.bird_candidate{background:#c1f5c8;color:#16462a}.review{background:#ffdfae;color:#493309}
+.info{padding:14px 16px}.info strong{font-size:16px}.info span{color:#bce8d3;font-size:14px}
+footer{margin-top:28px;color:#bed1c6;font-size:14px}.empty{text-align:center;padding:55px 16px;margin:20px 0}
+
+dialog{width:min(880px,96vw);max-width:96vw;max-height:95dvh;overflow:auto;background:#19231f;color:inherit;border:1px solid #41564b;border-radius:18px;padding:18px}
+dialog::backdrop{background:#050b09dc}dialog video{display:block;background:black;width:100%;max-height:48vh;aspect-ratio:16/9;border-radius:10px;margin:12px 0}
+button,input,textarea{font:inherit;color:inherit;border:1px solid #52665c;border-radius:9px;background:#111a16;padding:10px}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:wait}fieldset{border:none;padding:0;margin:12px 0}legend{font-weight:650;margin-bottom:8px}
+.choices{display:flex;flex-wrap:wrap;gap:7px}.choices label{border:1px solid #52665c;padding:10px;border-radius:10px;cursor:pointer}
+.choices label:has(:checked),.primary{background:#caeed2;color:#13231c}input[type=radio]{accent-color:#396c4c}
+input[type=text],textarea{box-sizing:border-box;width:100%;display:block;margin:6px 0 12px}
+#message{color:#ffe3af}body:has(dialog[open]){overflow:hidden}
+@media(max-width:520px){dialog{padding:12px}.choices label{flex:1 1 38%}main{padding:18px 12px}}
+</style></head>
+<body><main>
+<div class="row"><a class="link" href="http://birdhouse/">← Live camera</a><a class="link" href="?view={{ view }}&amp;page={{ page }}">Refresh ↻</a></div>
+<header><div><h1>Birdhouse Events</h1>
+<p>Likely sightings appear first. Both models flagged a bird, or you confirmed one.</p></div></header>
+<nav aria-label="Filter recordings">
+<a href="/" {% if view == 'highlights' %}aria-current="page"{% endif %}>Highlights</a>
+{% for key,name in tabs.items() %}<a href="?view={{ key }}" {% if view == key %}aria-current="page"{% endif %}>{{ name }} <b>{{ groups[key]|length }}</b></a>{% endfor %}
+</nav>
+{% if view == 'review' %}<p>These clips have uncertain results or possible animal activity. They are not confirmed bird sightings.</p>
+{% elif view == 'pending' %}<p>These recordings have no matching analysis report yet.</p>
+{% elif view == 'highlights' and not groups.bird_candidate %}<p>No likely sightings yet. Review flagged clips and recent recordings below.</p>{% endif %}
+{% if items %}
+<section class="grid" aria-label="Recordings">
+{% for event, local, category in items %}
+<article><a href="/events/{{ event.event_id }}/play.mp4" data-key="{{ event.event_id }}">
+<div class="image">
+{% if event.thumbnail_path or category != 'pending' %}<img loading="lazy" alt="Birdhouse interior" src="/events/{{ event.event_id }}/thumbnail">{% else %}Preview unavailable{% endif %}
+<span class="tag {{ category }}">{{ {"bird":"Bird confirmed","empty":"Empty · reviewed","other":"Other animal","unsure":"Unsure"}.get(labels.get(event.event_id), tabs[category]) }}</span></div>
+<div class="info"><div class="row"><strong>{{ local.strftime('%b %-d, %Y') }}</strong><span>▶ Play &amp; review</span></div>
+<p>{{ local.strftime('%-I:%M:%S %p %Z') }}{% if not event.captured_at %} · Upload time{% endif %}{% if event.duration_seconds %} · {{ '%.1f'|format(event.duration_seconds) }} s{% endif %}</p></div></a></article>
+{% endfor %}</section>
+{% else %}<div class="empty"><strong>No recordings in this view</strong>
+{% if groups.pending and view != 'pending' %}<p><a class="link" href="?view=pending">View {{ groups.pending|length }} awaiting analysis →</a></p>{% endif %}</div>{% endif %}
+<footer>{% if page > 1 %}<a href="?view={{ view }}&amp;page={{ page-1 }}">← Previous</a>{% endif %}
+{% if pages > 1 %}Page {{ page }} of {{ pages }}{% endif %}
+{% if page < pages %}<a href="?view={{ view }}&amp;page={{ page+1 }}">Next →</a>{% endif %}</footer>
+<p>{{ hidden }} older clips hidden. Recordings with no bird detected stay visible for one month. All originals remain on the NAS.</p>
+</main>
+<dialog id="player" aria-labelledby="heading">
+<div class="row"><strong id="heading">Review recording</strong><button id="close" aria-label="Close player">Close ×</button></div>
+<video id="video" controls autoplay muted playsinline preload="metadata"></video>
+<div class="row"><p id="videoState" role="status"></p><a id="original" class="link" download>Download original MKV</a></div>
+<form id="review">
+<fieldset><legend>What do you see?</legend>
+<div class="choices">
+{% for value, label in [('bird','Bird'),('empty','Empty box'),('other','Other animal'),('unsure','Unsure')] %}
+<label><input type="radio" name="label" value="{{ value }}" required> {{ label }}</label>
+{% endfor %}
+</div></fieldset>
+<label id="speciesRow" hidden>Species (optional)<input name="species" type="text" maxlength="100" placeholder="If you recognize it"></label>
+<label>Notes (optional)<textarea name="notes" rows="2" maxlength="1000" placeholder="What triggered the camera?"></textarea></label>
+<p>Your review updates the dashboard and saves an example for future model evaluation. Unsure keeps the clip in review.</p>
+<div class="row"><span id="message" role="status"></span><button id="save" class="primary">Save review</button></div>
+</form></dialog>
+<script>
+const dialog=document.querySelector('#player'), video=document.querySelector('#video');
+const form=document.querySelector('#review'), save=document.querySelector('#save');
+const message=document.querySelector('#message'), state=document.querySelector('#videoState');
+const showSpecies=()=>document.querySelector('#speciesRow').hidden=form.elements.label.value!=='bird';
+let key=null, saving=false;
+form.addEventListener('change',showSpecies);
+document.querySelector('#close').onclick=()=>{if(!saving)dialog.close()};
+dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault()});
+dialog.onclose=()=>{key=null;video.pause();video.removeAttribute('src');video.load()};
+video.oncanplay=()=>state.textContent='Ready to play';
+video.onplaying=()=>state.textContent='';
+video.onerror=()=>state.textContent='Playback unavailable. Try downloading the original.';
+async function openCard(card,e){
+    if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+    e.preventDefault();
+    const id=card.dataset.key;
+    key=id;
+    form.reset();showSpecies();save.disabled=true;message.textContent='Loading review…';
+    document.querySelector('#heading').textContent=card.dataset.title || card.querySelector('strong').textContent+' · '+card.querySelector('p').textContent;
+    document.querySelector('#original').href='/events/'+id+'/clip';
+    dialog.showModal();dialog.scrollTop=0;
+    state.textContent='Preparing video…';
+    video.src=card.href;
+    video.play().catch(()=>{if(key===id&&!video.error)state.textContent='Press play to start'});
+    try{
+      const response=await fetch('/events/'+id+'/feedback',{cache:'no-store'});
+      if(!response.ok)throw Error();
+      const data=await response.json();
+      if(key!==id)return;
+      if(data){for(const name of ['label','species','notes'])form.elements[name].value=data[name];showSpecies()}
+      message.textContent=data?'Editing saved review':'';
+      save.disabled=false;
+    }catch{if(key===id)message.textContent='Could not load feedback. Close and reopen to retry.'}
+}
+for(const card of document.querySelectorAll('[data-key]'))card.onclick=e=>openCard(card,e);
+form.onsubmit=async e=>{
+  e.preventDefault();
+  if(saving||save.disabled||!key)return;
+  saving=true;save.disabled=true;message.textContent='Saving…';
+  try{
+    const response=await fetch('/events/'+key+'/feedback',{
+      method:'PUT',headers:{'Content-Type':'application/json','X-Birdhouse-Review':'1'},
+      body:JSON.stringify(Object.fromEntries(new FormData(form)))
+    });
+    if(!response.ok)throw Error();
+    sessionStorage.setItem('reviewed',key);
+    location.reload();
+  }catch{saving=false;save.disabled=false;message.textContent='Review could not be saved. Try again.'}
+};
+const last=sessionStorage.getItem('reviewed');
+if(last&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(last)){
+  sessionStorage.removeItem('reviewed');
+  const notice=document.createElement('p');
+  notice.textContent='Review saved. ';
+  const edit=document.createElement('a');
+  edit.href='/events/'+last+'/play.mp4';edit.textContent='Reopen recording';edit.className='link';
+  edit.dataset.key=last;edit.dataset.title='Edit your review';edit.onclick=e=>openCard(edit,e);
+  notice.append(edit);document.querySelector('nav').after(notice);
+}
+</script>
+</body></html>

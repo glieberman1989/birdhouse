@@ -1,8 +1,8 @@
 # Birdhouse Camera System
 
 A solar-powered Raspberry Pi birdhouse camera with low-power PIR-triggered event
-recording and a homelab receiver for storage, processing, dashboards, and future
-species identification.
+recording and a private TrueNAS receiver for storage, browser playback, human
+review, and background bird screening.
 
 ## Repository layout
 
@@ -16,12 +16,12 @@ birdhouse/
 │   ├── deploy/                 Pi systemd, nginx, and environment templates
 │   ├── tests/                  Hardware-independent Pi unit tests
 │   └── README.md               Pi wiring, setup, and operations
-├── homelab/                    Server-side receiver
-│   ├── app/                    API, storage, database models, worker, classifier hook
+├── homelab/                    TrueNAS receiver and AI screening
+│   ├── app/                    API, storage, playback, feedback, and analysis
 │   ├── tests/                  Homelab unit tests
-│   ├── compose.yaml            API, worker, and PostgreSQL deployment
+│   ├── compose.yaml            API, worker, and PostgreSQL services
 │   ├── Dockerfile              Shared API/worker image
-│   └── README.md               Homelab deployment and operations
+│   └── README.md               TrueNAS deployment, AI, dashboard, and operations
 └── README.md                   This system-level overview
 ```
 
@@ -32,10 +32,13 @@ birdhouse/
 - Homelab receiver, Docker Compose, storage, dashboard, and processing:
   [homelab/README.md](homelab/README.md)
 
-The Pi keeps the power-intensive USB camera off until manual use or PIR motion
-requires it. Motion clips are finalized into a durable local queue and delivered
-to the homelab with authenticated, idempotent HTTP uploads. If the homelab is
-unavailable, clips remain on the Pi and retry later.
+The Pi keeps the USB camera off unless manual use or PIR motion requires it.
+Finished clips upload over the private Tailscale network. The Pi removes each
+clip and its metadata only after the NAS confirms the event ID and matching
+SHA-256. Failed uploads remain queued. Birdhouse on TrueNAS provides browser
+playback, editable reviews, and a separate background analysis service using
+YOLOX and Ollama Gemma 3 12B. Analysis labels are screening results, not species
+identification.
 
 ## Development checks
 
@@ -45,8 +48,7 @@ Run Pi-side unit tests from the repository root:
 python3 -m unittest discover -s pi/tests -v
 ```
 
-Run homelab tests inside its built container, where application dependencies are
-installed:
+Run homelab tests with dependencies installed (or inside the API container):
 
 ```bash
 docker compose -f homelab/compose.yaml run --rm api \
